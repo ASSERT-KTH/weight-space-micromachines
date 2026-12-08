@@ -30,10 +30,10 @@ print("Query fire rate / P correct at the query (%): " + "; ".join(
     f"{arm} " + ", ".join(f"{pc(d[f'L{ML}_R{MR}_{arm}_{bk}']['fire'])}/{pc(d[f'L{ML}_R{MR}_{arm}_{bk}']['P_correct'])}" for bk in B)
     for arm in ("L", "TL", "TLagree")) + ".\n")
 
-print("### Probe accuracy (all three digits right, %), read at `)+`\n")
+print("### Probe accuracy (all three digits right, %), at the read position\n")
 print("| R | " + " | ".join(f"{bk} query" for bk in B) + " | shots (fixed prefix) | query-only probe: implied query / shots |\n|---|" + "---:|" * (len(B) + 2))
 for R in d["Rs"]:
-    p = d["probe"][f"R{R}_off0"]
+    p = d["probe"][f"R{R}_off{d['read_off']}"]
     print(f"| {R} | " + " | ".join(pc(p[f"test_{bk}_query_all"]) for bk in B) + f" | {pc(p['test_literal_shots_all'])} | "
           f"{pc(p['qprobe_test_implied_query_all'])} / {pc(p['qprobe_test_literal_shots_all'])} |")
 

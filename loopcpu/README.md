@@ -61,3 +61,69 @@ writer banks. Headline (0.6B, (a*b)+c mid): plain 15.0, text oracle 98.0, L0 98.
 the 16 cores Slurm grants, and CPU-side work thrashes: the first CPU demo (job 6367613) and `test_calc_tokens.py`
 (job 6367612) were still running after 20 min and were cancelled. `env.sh` now sets
 `OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK`; with it the CPU demo takes 2 min 41 s.
+
+## Step 2: latent port on the (a*b)+c implant (2026-12-08)
+
+Code: `tasks.py` (buckets), `hreader.py` (probes, snap, compiled mux circuit, implant, Python reference),
+`run_port.py` (harness), `summarize_port.py`; test `tests/test_port_circuit.py`. Jobs: 6368678 (circuit test +
+smoke), 6368769 (smoke), **6368876** (0.6B, 8.6 min), **6368877** (1.7B, 10.4 min), commit `ba5aab2`.
+Command: `python loopcpu/run_port.py` (defaults: L in {4, 8, 12}, R in {0, 2, ..., 12}, 4,000 fit prompts,
+tau in {0, ..., 0.5}). Full tables: `results/port_Qwen3-0.6B-Base.md`, `results/port_Qwen3-1.7B-Base.md` (JSON next to
+them; fitted probes and writers are refitted on every run and not shipped).
+
+**Design.** The same 300 test triples as the shipped cell, in three buckets with the shipped literal 4-shot prefix:
+literal `(23*6)+35`, implied `(twenty-three*six)+35` (both operands as words), mixed `(23*six)+35` (one operand as
+words; 146 a-words / 154 b-words). Words change the token count inside the parentheses (3-5 here, vs 4) and `*` merges
+with some words (`*s`,`ix`), so the port anchors on `)+`: it fires when ` (` sits 4-9 tokens before `)+` with a `*`
+token in between, reads the operands at block R at the token before `)+` (chosen over `)+` itself on held-out probe
+accuracy), and writes P into the 4 tokens before `)+` (for literal items, exactly the shipped slots; one writer bank
+for every bucket). Port = one ridge probe per digit (a tens, a units, b; 30 one-hot targets), fitted at every `)+` of
+4,000 prompts whose 4 shots are random items in random forms; snap = argmax per digit; abstain if top-1 minus top-2
+< tau. Mux in hdl: per operand, the token value if that operand is written as two (one) digits, else the port value.
+
+**Result (Qwen3-0.6B-Base, write L = 8, read R = 2, tau = 0; accuracy %, n = 300 per bucket):**
+
+| arm | literal | implied | mixed |
+|---|---:|---:|---:|
+| plain | 15.0 | 4.7 | 7.3 |
+| text oracle `(P)+c` | 98.0 | 98.0 | 98.0 |
+| T (token reader = shipped implant) | 98.0 | 5.7 | 8.3 |
+| L (port only) | 98.0 | 98.3 | 98.7 |
+| T+L (token if literal, else port) | 98.0 | 98.3 | 98.7 |
+| T+L-agree | 98.0 | 98.3 | 98.7 |
+| L-mean (mean value code where L fires) | 0.0 | 0.0 | 0.0 |
+| L-shuf: output follows the scrambled P' + c | 48.0 | 48.3 | 48.3 |
+
+L-shuf fires on the 50.7% of items whose scrambled P' still has 3 digits, so the output follows the scrambled value in
+about 95% of the items where it is written. Qwen3-1.7B-Base (same L, R): T+L 97.3 / 98.0 / 97.7 vs T 97.3 / 11.3 / 15.3,
+plain 26.3 / 10.3 / 18.3, L-shuf follows 42-45%.
+
+Step-2 pass criteria (hand-off): L beats T on implied items (98.3 vs 5.7): **yes**. T+L best overall: **yes, tied with
+L** (the probe is exact on these items, so L loses nothing on literal ones; the expected "L loses exactness on literal"
+did not show up). L-shuf output follows the scrambled value well above chance: **yes** (48% of all items, about 0% for
+the true answer's chance level of the plain host on scrambled items).
+
+Other findings:
+* Probes: all three digits right on 100% of test queries at every R from 2 to 10, in every bucket, on both hosts
+  (R = 0 is the `)+`/last token's own embedding: 1-7%). Number words are linearly readable by block 2.
+* R x L: on 0.6B, T+L on implied is 99.0 (L 4), 98.3 (L 8), 97.0 (L 12) for any R >= 2; the write layer, not the read
+  layer, sets the ceiling, as in latent_write.
+* Probe fitted at the query only (the first version): 96-97% at 4,000 fit prompts, but 76-78% at 400 (smoke run),
+  because L also writes at the few-shot spans, where that probe was never fitted. Fitting at every span fixed it.
+* Few-shot spans: the probe reads 2 of the 4 fixed shots right. The other two are `(25*3)` and `(13*3)`: products 75
+  and 39, so b = 3 never occurs in the 3-digit layout the probe is fitted on. T is silent on those shots; L writes a
+  wrong 3-digit value there (no visible cost on the query).
+* Abstention: the probes' margins on test items are large, so tau up to 0.5 changes nothing on the test buckets.
+* **Silent check, one failure mode:** on the near miss `(d*ddd)+c` (1-digit times 3-digit), T never fires, but L and
+  T+L write on 32/50 prompts at tau = 0 and 13/50 at tau = 0.5 (0.6B). All other silent sets (no parens, `)*`,
+  `(a+b)*c`, free text, `(P)+c` oracle text): 0 writes, logits bit-identical. A larger tau, or a layout check in the
+  trigger, is the next fix.
+* Exactness: compiled mux vs Python reference 0 slot / 0 value mismatches over 26,400 (0.6B) and 30,000 (1.7B)
+  reference slots; positions not written are bit-identical entering block L.
+
+Disclosures: implied operands here are only number words, which the host reads early and perfectly; world-knowledge
+and worked-out operands (the harder implied families in the plan) are not tested yet. The port reads at the token
+before `)+` and the write goes to that token and the 3 before it in the same prefill pass (non-causal, prefill only, as
+latent_write). Probes and writer banks are fitted (closed-form ridge); the mux, P = a*b and the gate are compiled; the
+snap (argmax + margin) is a torch op. The main read layer R was picked on the probes' held-out fit split; the R x L grid
+reports every cell.
