@@ -96,3 +96,6 @@ gsm_stack/**/tables/
 !uniform/rl28/gsm8k/trees/arm17/stk/verifier_probe_L18_q17.pt
 !uniform/rl28/gsm8k/trees/stk_r2q_17/stk/stoprow.pt
 !uniform/rl28/gsm8k/trees/stk_r2q_17/stk/verifier_probe_L18_q17.pt
+
+# local editable install (pip install -e .)
+*.egg-info/
