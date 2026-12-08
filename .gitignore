@@ -99,3 +99,4 @@ gsm_stack/**/tables/
 
 # local editable install (pip install -e .)
 *.egg-info/
+loopcpu/out_*/
