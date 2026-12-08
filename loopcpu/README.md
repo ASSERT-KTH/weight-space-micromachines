@@ -127,3 +127,77 @@ before `)+` and the write goes to that token and the 3 before it in the same pre
 latent_write). Probes and writer banks are fitted (closed-form ridge); the mux, P = a*b and the gate are compiled; the
 snap (argmax + margin) is a torch op. The main read layer R was picked on the probes' held-out fit split; the R x L grid
 reports every cell.
+
+## Step 2b: does the port transfer? And is there an unused channel to write to? (2026-12-08)
+
+Two questions about making the port general: (1) a probe fitted only on digits and number words, applied without
+refitting to operands that are in no token; (2) a hand-chosen code in a residual subspace the host barely uses, so the
+port could be fixed and the host trained to write to it (the ABI route, which needs training: not started).
+
+### Transfer (`run_transfer.py`, `tasks.transfer_sets`, results in `results/transfer_*.md`)
+
+Test sets, 300 items each: `words` (step-2 implied bucket), `heldout_num` (a = 17 or 23, never in any probe's fit),
+`templates` (new wordings, probe only), `wk_a/b` ("the number of holes on a golf course"), `ref_a/b` ("Ben has 27
+cards and 21 marbles. What is (Ben's marbles*9)+96?"), `comp_a/b` ("Eva had 18 cards and found 4 more. ... (Eva's
+cards*7)+95"). Two probes: **base** (digits and words only, the zero-shot port) and **ref** (base data plus wk / ref /
+comp items built from other facts, names and things: is the value linearly readable at all?). The trigger window is now
+a parameter (kmax 16 for phrases up to 15 tokens; circuit test 0 mismatches at kmax 9 and 16).
+Controls: the host answers 33/38 (0.6B) and 34/38 (1.7B) facts when asked directly; with the operands written as
+digits, the token reader solves every set (`resolved_T` 84-99%).
+
+End to end, T+L, base probe, best cell (0.6B / 1.7B):
+
+| set | plain | T+L base | T+L ref | resolved_T |
+|---|---|---|---|---|
+| words | 4.7 / 10.3 | 92.7 / 96.0 | 92.7 / 95.7 | 98.0 / 97.3 |
+| heldout_num | 3.7 / 18.0 | 74.7 / 93.3 | 74.7 / 89.3 | 96.7 / 96.7 |
+| wk_a, wk_b | ~1-2 | <= 12, <= 3 | <= 8, <= 2 | 96-99 |
+| ref_a, ref_b | 1-5 | <= 9, <= 2 | <= 17, <= 2 | 84-93 |
+| comp_a, comp_b | 1-3 | <= 7, <= 2 | <= 10, <= 2 | 90-93 |
+
+Findings:
+* **Surface form transfers, meaning does not.** New wordings: the base probe reads 100% at R8 (both models). Unseen
+  numbers: 75% (0.6B) and 93% (1.7B) end to end, so the digit code is partly compositional (17 = tens 1 + units 7, both
+  seen elsewhere). World-knowledge, bound and computed operands: the zero-shot port is near chance.
+* **The value is not there to read, at the operand position, by block 16.** Even the ref probe, trained on these
+  kinds of items, reads at most 36% (1.7B ref_a, R12) and mostly under 25%. So this is not a port-generalization
+  failure: the host has not resolved "Ben's marbles" into 21 at that token.
+* **It resolves some of them late, at the answer position.** Probing the last prompt token: bound values become
+  readable in deep blocks (1.7B, R24: ref_a 78% zero-shot base probe, 96% ref probe; ref_b 47% / 84%); 0.6B is weaker
+  (ref_a 46% / 70%). World-knowledge b is partly there (ref probe ~40%); world-knowledge a and computed values are
+  not linearly readable anywhere we looked (<= 30%). The host does not do "had 18, found 4" arithmetic unprompted.
+* Consequence for the design: a port for bound operands has to read deep (block ~24 of 28) at the end of the prompt,
+  which a same-pass write at L = 8 cannot use. That is the loop's job: pass 1 reads late, pass 2 writes early (or
+  the value goes back in as text). Computed operands need the host to be asked for them first.
+* The `words` row is ~6 points under step 2 because these probes never saw a = 17 or 23 and the words set contains
+  such items (its first item is twenty-three*six).
+
+Caveats: the ref probe for `wk_a` is not a fair ceiling, because its fit facts (values 12, 15, 20, 26) and test facts
+(13, 14, 16, 18, 24, 28) share no values. Probes are linear; a nonlinear readout might find more.
+
+### Is there an unused direction? (`dark.py`, results in `results/dark_*.md`)
+
+Read gain of a direction = how strongly all readers after block 4 (Q, K, V, gate, up with their RMSNorm gains, and the
+LM head) project onto it. Natural occupancy = covariance of the residual entering block 4 over task prompts and text.
+* **No direction is unread.** The weakest 1% of directions still get 0.48 (0.6B) / 0.55 (1.7B) of the median read
+  gain; only a handful sit near zero. So "unused" can only mean "quiet and weakly read".
+* **There is a quiet subspace.** 64 directions chosen to be both weakly read and quiet carry 2.4% (0.6B) / 1.4% (1.7B)
+  of an average direction's natural variance, at half the read gain.
+* **A hand-written code there works.** 30 fixed orthonormal directions (a tens, a units, b), no fitting; write
+  alpha * ||h|| * code at the operand token entering block 4; decode by fixed projection, mean removed, argmax:
+
+  | write (0.6B) | decode @5 / @8 / @12 / @16 | answer KL | every-token write: text KL / top-1 kept |
+  |---|---|---|---|
+  | quiet, alpha 0.1 | 100 / 66 / 18 / 4 | 0.0009 | 0.38 / 82% |
+  | quiet, alpha 0.25 | 100 / 100 / 85 / 46 | 0.0022 | 0.77 / 70% |
+  | random, alpha 0.25 | 100 / 33 / 1 / 2 | 0.0016 | 1.68 / 42% |
+  | most-read, alpha 0.25 | 100 / 15 / 0 / 0 | 0.0014 | 3.12 / 24% |
+
+  The quiet subspace keeps the code 4+ blocks longer, and a dense write there costs 2-4x less than in a random or
+  most-read subspace (1.7B: same ordering). No write: decode 0%.
+* **A sparse write is cheap anywhere, a dense one nowhere.** One written token changes the answer's next-token
+  distribution by KL <= 0.006 at alpha <= 0.5 in every subspace (answer top-1 kept 96-100%). Writing every token,
+  even in the quiet subspace at alpha 0.1, changes 11-18% of next-token argmaxes. So the channel suits a port that is
+  written at a few tokens (the operands), not an always-on bus.
+* What this does not show: that the host can learn to write there. That needs training (route 2 / RL), which is not
+  started.

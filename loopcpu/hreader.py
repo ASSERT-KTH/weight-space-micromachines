@@ -31,8 +31,9 @@ sys.path.insert(0, os.path.join(ROOT, "latent_write")); sys.path.insert(0, ROOT)
 from micromachines.hdl import Net, Lin, lsum, compile_net, ReLUNet
 from implant import make_reader, reader_ids, BIGM
 
-KP, KF = 8, 4                 # token window: offsets -8..+4 around each position
-KMIN, KMAX = 4, 9             # ` (` sits 4..9 tokens before `)+` (3..8 tokens inside the parentheses)
+KF = 4                        # token window: offsets -KP..+4 around each position, KP = kmax - 1
+KMIN, KMAX = 4, 9             # ` (` sits 4..kmax tokens before `)+` (default 3..8 tokens inside the parentheses)
+KP = KMAX - 1
 NSLOT, NP = 4, 3              # slots = the 4 tokens before `)+`; P has 3 digits
 BLK = 1 + 10 * NP             # per-slot feature block [g, onehot(P digits)], as latent_write
 NL = 33                       # port features per position: 30 one-hots (a tens, a units, b) + 3 valid flags
@@ -46,12 +47,15 @@ class PortSpec:
     SYMS = list(TEXT)
     SI = {s: i for i, s in enumerate(SYMS)}
     NS = len(SYMS)
-    W = KP + 1 + KF
+    W = KP + 1 + KF                                   # default window width (kmax = 9)
 
 
-def build_port_circuit(policy, read_off=0):
-    assert policy in POLICIES and read_off in (0, -1)
-    sp = PortSpec; NS = sp.NS; base = sp.W * NS
+def win_width(kmax): return (kmax - 1) + 1 + KF
+
+
+def build_port_circuit(policy, read_off=0, kmax=KMAX):
+    assert policy in POLICIES and read_off in (0, -1) and kmax >= KMAX
+    sp = PortSpec; NS = sp.NS; KP = kmax - 1; base = win_width(kmax) * NS
     net = Net(base + len(LOFFS) * NL); A = net.AND
     s = lambda o, ch: net.inp((o + KP) * NS + sp.SI[ch]) if -KP <= o <= KF else Lin()
     lat = lambda o, j: net.inp(base + (o - LOFFS[0]) * NL + j)
@@ -60,8 +64,8 @@ def build_port_circuit(policy, read_off=0):
     outs, dbg_P, dbg_a, dbg_b, sumg = [], Lin(), Lin(), Lin(), Lin()
     for i in range(1, NSLOT + 1):
         c = NSLOT + 1 - i                                            # offset of `)+` from this slot
-        trig = A(s(c, "CP"), OR(s(c - k, "OP") for k in range(KMIN, KMAX + 1)),
-                 OR(s(c - j, "TI") + s(c - j, "TX") for j in range(1, KMAX)))
+        trig = A(s(c, "CP"), OR(s(c - k, "OP") for k in range(KMIN, kmax + 1)),
+                 OR(s(c - j, "TI") + s(c - j, "TX") for j in range(1, kmax)))
         a_tok = A(s(c - 5, "OP"), D(c - 4), D(c - 3), OR([s(c - 2, "TI"), s(c - 2, "TX")]))
         b_tok = A(s(c - 2, "TI"), D(c - 1))
         lo = c + read_off
@@ -157,12 +161,13 @@ def shuf_value(a, b):
 class PortImplant(nn.Module):
     """policy in POLICIES; probe = {'W','b'} for block R; perm = class permutation of the probe outputs (L-shuf)."""
 
-    def __init__(self, model, tok, Wbank, probe, policy, R, read_off=0, tau=0.0, perm=None):
+    def __init__(self, model, tok, Wbank, probe, policy, R, read_off=0, tau=0.0, perm=None, kmax=KMAX):
         super().__init__()
         dev = model.device; sp = PortSpec
         Wr, br = make_reader(model.get_input_embeddings().weight.detach(), reader_ids(tok, sp), sp.SYMS)
         self.register_buffer("Wr", Wr.float()); self.register_buffer("br", br.float())
-        self.net = ReLUNet(build_port_circuit(policy, read_off)).to(dev)
+        self.net = ReLUNet(build_port_circuit(policy, read_off, kmax)).to(dev)
+        self.KP, self.W = kmax - 1, win_width(kmax)
         self.Wbank = {l: w.to(dev).float() for l, w in Wbank.items()}
         self.set_probe(probe, perm); self.R, self.tau, self.policy = R, tau, policy
         self.NF = NSLOT * BLK; self.L = None; self.handles = []
@@ -194,9 +199,10 @@ class PortImplant(nn.Module):
     def _emb(self, mod, args, out):
         sym = torch.clamp(Fn.linear(out.float(), self.Wr, self.br), 0, 1)
         B, T, NS = sym.shape
+        KP = self.KP
         if self.hist is None: self.hist = sym.new_zeros(B, KP, NS)
         allx = torch.cat([self.hist, sym, sym.new_zeros(B, KF, NS)], 1)
-        self.win = allx.unfold(1, PortSpec.W, 1).permute(0, 1, 3, 2).reshape(B, T, PortSpec.W * NS)
+        self.win = allx.unfold(1, self.W, 1).permute(0, 1, 3, 2).reshape(B, T, self.W * NS)
         self.hist = torch.cat([self.hist, sym], 1)[:, -KP:]
 
     @torch.no_grad()
@@ -230,15 +236,15 @@ class PortImplant(nn.Module):
 
 
 # ------------------------------------------------------------------ Python reference of the mux (CHECK ONLY)
-def ref_spans(tok_strs, lat_rows, policy, read_off=0):
+def ref_spans(tok_strs, lat_rows, policy, read_off=0, kmax=KMAX):
     """For one prompt (unpadded token strings) and the port features lat_rows [T, 33] (from the implant), return
     {slot position: (i, P, a, b)} for every slot the circuit should fire on, by the same rules in plain Python."""
     TEXT = PortSpec.TEXT; out = {}
     isd = lambda t: len(t) == 1 and t.isdigit()
     for cp, t in enumerate(tok_strs):
         if t not in TEXT["CP"]: continue
-        ops = [cp - k for k in range(KMIN, KMAX + 1) if cp - k >= 0 and tok_strs[cp - k] in TEXT["OP"]]
-        tis = [cp - j for j in range(1, KMAX) if cp - j >= 0 and tok_strs[cp - j] in TEXT["TI"] + TEXT["TX"]]
+        ops = [cp - k for k in range(KMIN, kmax + 1) if cp - k >= 0 and tok_strs[cp - k] in TEXT["OP"]]
+        tis = [cp - j for j in range(1, kmax) if cp - j >= 0 and tok_strs[cp - j] in TEXT["TI"] + TEXT["TX"]]
         if not ops or not tis: continue
         at = lambda k: tok_strs[cp - k] if cp - k >= 0 else ""
         a_tok = at(5) in TEXT["OP"] and isd(at(4)) and isd(at(3)) and at(2) in TEXT["TI"] + TEXT["TX"]

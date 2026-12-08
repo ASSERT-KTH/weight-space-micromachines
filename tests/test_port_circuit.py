@@ -8,7 +8,7 @@ plain-Python mux (hreader.ref_spans).     python tests/test_port_circuit.py [N_S
 import os, sys, random
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "loopcpu"))
 import torch
-from hreader import (PortSpec, build_port_circuit, ref_spans, POLICIES, KP, KF, NL, LOFFS, NSLOT, BLK, NP)
+from hreader import (PortSpec, build_port_circuit, ref_spans, win_width, POLICIES, KF, NL, LOFFS, NSLOT, BLK, NP)
 from micromachines.hdl import ReLUNet
 
 N_SEQ = int(sys.argv[1]) if len(sys.argv) > 1 else 400
@@ -20,7 +20,7 @@ FILL = ["What", " is", " Q", ":", "\n", "A", " ", "?", "5", "8", ")", "+", " pen
 def operand(two_digit):
     if r.random() < 0.5:
         return list(str(r.randint(11, 29))) if two_digit else [str(r.randint(0, 9))]
-    return [r.choice(WORDTOK) for _ in range(r.randint(1, 3))]
+    return [r.choice(WORDTOK) for _ in range(r.randint(1, 3) if r.random() < 0.8 else r.randint(4, 12))]   # long phrases too
 
 
 def span():
@@ -41,13 +41,13 @@ def seq():
 
 
 sp = PortSpec
-def window(tstrs):
-    T = len(tstrs); sym = torch.zeros(T, sp.NS)
+def window(tstrs, kmax):
+    KP = kmax - 1; T = len(tstrs); sym = torch.zeros(T, sp.NS)
     for j, t in enumerate(tstrs):
         for s_, texts in sp.TEXT.items():
             if t in texts: sym[j, sp.SI[s_]] = 1
     allx = torch.cat([torch.zeros(KP, sp.NS), sym, torch.zeros(KF, sp.NS)])
-    return allx.unfold(0, sp.W, 1).permute(0, 2, 1).reshape(T, sp.W * sp.NS)
+    W = win_width(kmax); return allx.unfold(0, W, 1).permute(0, 2, 1).reshape(T, W * sp.NS)
 
 
 def rand_lat(T):
@@ -61,17 +61,17 @@ def rand_lat(T):
 seqs = [seq() for _ in range(N_SEQ)]
 lats = [rand_lat(len(s)) for s in seqs]
 fails = 0
-for ro in (0, -1):
+for kmax, ro in ((9, 0), (9, -1), (16, 0), (16, -1)):
     for pol in POLICIES:
-        net = ReLUNet(build_port_circuit(pol, ro)); NF = NSLOT * BLK
+        net = ReLUNet(build_port_circuit(pol, ro, kmax)); NF = NSLOT * BLK
         bad = nslot = 0
         for tstrs, lat in zip(seqs, lats):
             T = len(tstrs)
             lp = torch.cat([lat, torch.zeros(LOFFS[-1], NL)])
             lwin = lp.unfold(0, len(LOFFS), 1).permute(0, 2, 1).reshape(T, len(LOFFS) * NL)
-            o = net(torch.cat([window(tstrs), lwin], -1)[None])[0]
+            o = net(torch.cat([window(tstrs, kmax), lwin], -1)[None])[0]
             F, G, P = o[:, :NF], o[:, NF + 1], o[:, NF]
-            ref = ref_spans(tstrs, lat, pol, ro); nslot += len(ref)
+            ref = ref_spans(tstrs, lat, pol, ro, kmax); nslot += len(ref)
             fired = set((G > 0.5).nonzero().flatten().tolist())
             bad += len(fired ^ set(ref))
             for s_, (i, Pv, a, b) in ref.items():
@@ -80,7 +80,7 @@ for ro in (0, -1):
                 bad += int(not torch.equal(F[s_], want) or int(P[s_]) != Pv)
             nz = (o[:, :NF] != o[:, :NF].round()).any() or ((G != 0) & (G != 1)).any()
             bad += int(nz)
-        print(f"policy {pol:8s} read_off {ro:+d}: {N_SEQ} sequences, {nslot} slots fired (reference), {bad} mismatches, "
+        print(f"kmax {kmax:2d} policy {pol:8s} read_off {ro:+d}: {N_SEQ} sequences, {nslot} slots fired (reference), {bad} mismatches, "
               f"{net.n_units} units / {net.nnz} nnz")
         fails += bad
 print("TOTAL MISMATCHES", fails); print("PASS" if fails == 0 else "FAIL"); sys.exit(int(fails > 0))
