@@ -100,8 +100,8 @@ plain 26.3 / 10.3 / 18.3, L-shuf follows 42-45%.
 
 Step-2 pass criteria (hand-off): L beats T on implied items (98.3 vs 5.7): **yes**. T+L best overall: **yes, tied with
 L** (the probe is exact on these items, so L loses nothing on literal ones; the expected "L loses exactness on literal"
-did not show up). L-shuf output follows the scrambled value well above chance: **yes** (48% of all items, about 0% for
-the true answer's chance level of the plain host on scrambled items).
+did not show up). L-shuf output follows the scrambled value well above chance: **yes** (48% of all items; the plain host
+gives the scrambled answer on 0.7-1.3%, the unscrambled port on 0%).
 
 Other findings:
 * Probes: all three digits right on 100% of test queries at every R from 2 to 10, in every bucket, on both hosts
