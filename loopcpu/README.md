@@ -55,6 +55,7 @@ writer banks. Headline (0.6B, (a*b)+c mid): plain 15.0, text oracle 98.0, L0 98.
 | `tests/test_calc_circuit.py cuda` | 6367611 | 52,073 cases (exhaustive 0..59 x 4 ops, signed -40..39, 12k random, malformed), 0 wrong, PASS |
 | `demo.py --device cuda` | 6367614 | 59283 * 914: implant writes 54184662 (exact; plain model 54000022); logits bit-identical before the first write and on no-trigger text |
 | `demo.py --device cpu` (fp32, Grace) | 6368106 | same output and both bit-identity checks True; 2 min 41 s |
+| `tests/test_calc_tokens.py 200 0` (calc_s4 through the frozen host, CPU fp32) | 6368207 | 200 expressions x 2 contexts: 400 exact, 0 wrong, 0 silent, 0 bad veto; PASS; 5 min 46 s |
 
 **CPU thread pitfall.** Without `OMP_NUM_THREADS`, torch sizes its CPU pool from the whole node (288 Grace cores), not
 the 16 cores Slurm grants, and CPU-side work thrashes: the first CPU demo (job 6367613) and `test_calc_tokens.py`
