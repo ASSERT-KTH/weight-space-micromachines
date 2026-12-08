@@ -180,7 +180,7 @@ Caveats: the ref probe for `wk_a` is not a fair ceiling, because its fit facts (
 Read gain of a direction = how strongly all readers after block 4 (Q, K, V, gate, up with their RMSNorm gains, and the
 LM head) project onto it. Natural occupancy = covariance of the residual entering block 4 over task prompts and text.
 * **No direction is unread.** The weakest 1% of directions still get 0.48 (0.6B) / 0.55 (1.7B) of the median read
-  gain; only a handful sit near zero. So "unused" can only mean "quiet and weakly read".
+  gain; fewer than 1% of directions are read more weakly than that. So "unused" can only mean "quiet and weakly read".
 * **There is a quiet subspace.** 64 directions chosen to be both weakly read and quiet carry 2.4% (0.6B) / 1.4% (1.7B)
   of an average direction's natural variance, at half the read gain.
 * **A hand-written code there works.** 30 fixed orthonormal directions (a tens, a units, b), no fitting; write
@@ -193,8 +193,8 @@ LM head) project onto it. Natural occupancy = covariance of the residual enterin
   | random, alpha 0.25 | 100 / 33 / 1 / 2 | 0.0016 | 1.68 / 42% |
   | most-read, alpha 0.25 | 100 / 15 / 0 / 0 | 0.0014 | 3.12 / 24% |
 
-  The quiet subspace keeps the code 4+ blocks longer, and a dense write there costs 2-4x less than in a random or
-  most-read subspace (1.7B: same ordering). No write: decode 0%.
+  The quiet subspace keeps the code 4+ blocks longer. A dense write there costs 2.2x less than in a random subspace
+  and 4x less than in the most-read one (1.7B: 1.4x and 3x, same ordering). No write: decode 0%.
 * **A sparse write is cheap anywhere, a dense one nowhere.** One written token changes the answer's next-token
   distribution by KL <= 0.006 at alpha <= 0.5 in every subspace (answer top-1 kept 96-100%). Writing every token,
   even in the quiet subspace at alpha 0.1, changes 11-18% of next-token argmaxes. So the channel suits a port that is
