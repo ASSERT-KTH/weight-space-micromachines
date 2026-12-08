@@ -50,22 +50,33 @@ class PortSpec:
     W = KP + 1 + KF                                   # default window width (kmax = 9)
 
 
-def win_width(kmax): return (kmax - 1) + 1 + KF
+def kf_of(nslot): return max(KF, nslot)
+def win_width(kmax, nslot=NSLOT): return (kmax - 1) + 1 + kf_of(nslot)
 
 
-def build_port_circuit(policy, read_off=0, kmax=KMAX):
-    assert policy in POLICIES and read_off in (0, -1) and kmax >= KMAX
-    sp = PortSpec; NS = sp.NS; KP = kmax - 1; base = win_width(kmax) * NS
-    net = Net(base + len(LOFFS) * NL); A = net.AND
-    s = lambda o, ch: net.inp((o + KP) * NS + sp.SI[ch]) if -KP <= o <= KF else Lin()
-    lat = lambda o, j: net.inp(base + (o - LOFFS[0]) * NL + j)
+def build_port_circuit(policy, read_off=0, kmax=KMAX, nslot=NSLOT, fill="all"):
+    """nslot = 4: the shipped write (the 4 tokens before `)+`). nslot > 4 ("fill"): also every further token inside
+    the parentheses, up to nslot tokens before `)+`; a slot beyond the 4th fires only if no ` (` lies between it and
+    `)+` (it is inside the nearest span). Slots 1..4 behave exactly as with nslot = 4.
+    fill = "all": every such token is written; "sym": only digit and `*`-tokens (numbers and operators left in the span
+    compete with the written P; words are left alone)."""
+    assert fill in ("all", "sym")
+    assert policy in POLICIES and read_off in (0, -1) and kmax >= KMAX and NSLOT <= nslot <= kmax - 1
+    sp = PortSpec; NS = sp.NS; KP = kmax - 1; kf = kf_of(nslot); base = win_width(kmax, nslot) * NS
+    loffs = range(0, nslot + 1)
+    net = Net(base + len(loffs) * NL); A = net.AND
+    s = lambda o, ch: net.inp((o + KP) * NS + sp.SI[ch]) if -KP <= o <= kf else Lin()
+    lat = lambda o, j: net.inp(base + (o - loffs[0]) * NL + j)
     D = lambda o: lsum(s(o, str(d)) for d in range(10))
     OR = lambda xs: net.clip01(lsum(xs))
     outs, dbg_P, dbg_a, dbg_b, sumg = [], Lin(), Lin(), Lin(), Lin()
-    for i in range(1, NSLOT + 1):
-        c = NSLOT + 1 - i                                            # offset of `)+` from this slot
+    for i in range(1, nslot + 1):
+        c = nslot + 1 - i                                            # offset of `)+` from this slot
         trig = A(s(c, "CP"), OR(s(c - k, "OP") for k in range(KMIN, kmax + 1)),
                  OR(s(c - j, "TI") + s(c - j, "TX") for j in range(1, kmax)))
+        if c > NSLOT:                                                # fill slot: inside the nearest span
+            trig = A(trig, 1 - OR(s(o, "OP") for o in range(0, c)))
+            if fill == "sym": trig = A(trig, OR([D(0), s(0, "TI"), s(0, "TX")]))
         a_tok = A(s(c - 5, "OP"), D(c - 4), D(c - 3), OR([s(c - 2, "TI"), s(c - 2, "TX")]))
         b_tok = A(s(c - 2, "TI"), D(c - 1))
         lo = c + read_off
@@ -161,16 +172,18 @@ def shuf_value(a, b):
 class PortImplant(nn.Module):
     """policy in POLICIES; probe = {'W','b'} for block R; perm = class permutation of the probe outputs (L-shuf)."""
 
-    def __init__(self, model, tok, Wbank, probe, policy, R, read_off=0, tau=0.0, perm=None, kmax=KMAX):
+    def __init__(self, model, tok, Wbank, probe, policy, R, read_off=0, tau=0.0, perm=None, kmax=KMAX, nslot=NSLOT, fill="all"):
         super().__init__()
         dev = model.device; sp = PortSpec
         Wr, br = make_reader(model.get_input_embeddings().weight.detach(), reader_ids(tok, sp), sp.SYMS)
         self.register_buffer("Wr", Wr.float()); self.register_buffer("br", br.float())
-        self.net = ReLUNet(build_port_circuit(policy, read_off, kmax)).to(dev)
-        self.KP, self.W = kmax - 1, win_width(kmax)
+        self.net = ReLUNet(build_port_circuit(policy, read_off, kmax, nslot, fill)).to(dev)
+        self.KP, self.W, self.kf, self.nslot = kmax - 1, win_width(kmax, nslot), kf_of(nslot), nslot
+        self.loffs = range(0, nslot + 1)
         self.Wbank = {l: w.to(dev).float() for l, w in Wbank.items()}
         self.set_probe(probe, perm); self.R, self.tau, self.policy = R, tau, policy
-        self.NF = NSLOT * BLK; self.L = None; self.handles = []
+        self.NF = nslot * BLK; self.L = None; self.handles = []
+        assert all(w.shape[0] == self.NF for w in self.Wbank.values()), "writer bank rows must be nslot * BLK"
         self.override = None; self.capture = None
         self.reset()
 
@@ -201,7 +214,7 @@ class PortImplant(nn.Module):
         B, T, NS = sym.shape
         KP = self.KP
         if self.hist is None: self.hist = sym.new_zeros(B, KP, NS)
-        allx = torch.cat([self.hist, sym, sym.new_zeros(B, KF, NS)], 1)
+        allx = torch.cat([self.hist, sym, sym.new_zeros(B, self.kf, NS)], 1)
         self.win = allx.unfold(1, self.W, 1).permute(0, 1, 3, 2).reshape(B, T, self.W * NS)
         self.hist = torch.cat([self.hist, sym], 1)[:, -KP:]
 
@@ -219,8 +232,9 @@ class PortImplant(nn.Module):
         h = args[0] if args else kwargs["hidden_states"]
         if self.R == self.L: self._port(h)
         B, T, _ = h.shape
-        lp = torch.cat([self.latf, self.latf.new_zeros(B, LOFFS[-1], NL)], 1)    # offsets beyond the chunk read as 0
-        lwin = lp.unfold(1, len(LOFFS), 1).permute(0, 1, 3, 2).reshape(B, T, len(LOFFS) * NL)
+        lo = self.loffs
+        lp = torch.cat([self.latf, self.latf.new_zeros(B, lo[-1], NL)], 1)    # offsets beyond the chunk read as 0
+        lwin = lp.unfold(1, len(lo), 1).permute(0, 1, 3, 2).reshape(B, T, len(lo) * NL)
         o = self.net(torch.cat([self.win, lwin], -1))
         F, G, dbg = o[..., :self.NF], o[..., self.NF + 1:self.NF + 2], o[..., self.NF:]
         if self.override is not None: F = self.override(F, G, dbg)
@@ -236,7 +250,7 @@ class PortImplant(nn.Module):
 
 
 # ------------------------------------------------------------------ Python reference of the mux (CHECK ONLY)
-def ref_spans(tok_strs, lat_rows, policy, read_off=0, kmax=KMAX):
+def ref_spans(tok_strs, lat_rows, policy, read_off=0, kmax=KMAX, nslot=NSLOT, fill="all"):
     """For one prompt (unpadded token strings) and the port features lat_rows [T, 33] (from the implant), return
     {slot position: (i, P, a, b)} for every slot the circuit should fire on, by the same rules in plain Python."""
     TEXT = PortSpec.TEXT; out = {}
@@ -249,9 +263,11 @@ def ref_spans(tok_strs, lat_rows, policy, read_off=0, kmax=KMAX):
         at = lambda k: tok_strs[cp - k] if cp - k >= 0 else ""
         a_tok = at(5) in TEXT["OP"] and isd(at(4)) and isd(at(3)) and at(2) in TEXT["TI"] + TEXT["TX"]
         b_tok = at(2) in TEXT["TI"] and isd(at(1))
-        for i in range(1, NSLOT + 1):
-            s = cp - NSLOT - 1 + i
+        for i in range(1, nslot + 1):
+            s = cp - nslot - 1 + i
             if s < 0: continue
+            if cp - s > NSLOT and any(tok_strs[x] in TEXT["OP"] for x in range(s, cp)): continue
+            if cp - s > NSLOT and fill == "sym" and not (isd(tok_strs[s]) or tok_strs[s] in TEXT["TI"] + TEXT["TX"]): continue
             lr = lat_rows[cp + read_off]
             la = 10 * int(lr[0:10].argmax()) + int(lr[10:20].argmax()); lb = int(lr[20:30].argmax())
             va, vb = bool(lr[30] > 0.5 and lr[31] > 0.5), bool(lr[32] > 0.5)

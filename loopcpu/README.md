@@ -243,9 +243,50 @@ Findings:
   does not do the arithmetic in 8 blocks. World-knowledge a: 0% in every arm. Its fit and test facts share almost no
   values (fit 12, 15, 20, 26; test 13, 14, 16, 18, 24, 28), so the channel would have to emit digit pairs it never
   produced in that context.
-* **End to end loses more on b-operands than reading does** (e.g. 1.7B newdim_lora bound b: read 69, end to end 17;
-  bound a: 83 -> 65). Hypothesis, not yet tested: the write covers only the 4 tokens before `)+`, so in
-  `(23*Ben's stamps)+` the literal `23` stays outside the window and visible to the host, while `(Ben's marbles*9)+`
-  leaves no digits outside. Next check: widen the write to the whole parenthesized span.
+* **End to end lost more on b-operands than reading did** (1.7B newdim_lora bound b: read 69, end to end 17). Cause and
+  fix: see step 2d.
 
 Harm cost of every LoRA arm: 5-9% of next-token argmaxes change on held-out host text (beta = 1, not swept).
+
+## Step 2d: write the whole span (2026-12-08)
+
+The shipped write covers the 4 tokens before `)+` and makes them read as the oracle's ` (` + P. Tokens further left
+inside the parentheses stay, so the host sees ` (23 (138)+30` for `(23*Ben's stamps)+30`.
+
+Text proxy (`textproxy.py`, `results/textproxy_*.json`; the host given that text, no implant), host accuracy, 0.6B / 1.7B:
+
+| leftover written as | literal | wk_a | wk_b | ref_a | ref_b |
+|---|---|---|---|---|---|
+| kept (current write) | 97 / 99 | 87 / 89 | 8 / 8 | 84 / 73 | 5 / 3 |
+| `0`s, P right-aligned (` (00138)`) | 40 / 89 | 0 / 0 | 0 / 0 | 2 / 8 | 0 / 0 |
+| ` x` | 97 / 99 | 6 / 9 | 3 / 7 | 48 / 22 | 51 / 2 |
+| ` (` | 97 / 99 | 97 / 95 | 96 / 93 | 92 / 81 | 91 / 87 |
+| ` the` | 97 / 99 | 95 / 95 | 96 / 98 | 89 / 94 | 92 / 94 |
+| clean ` (P)+c` | 98 / 99 | 98 / 98 | 98 / 100 | 94 / 92 | 94 / 95 |
+
+So the literal `a` left in the span is what breaks b-operands, and a ` the` filler is nearly as good as clean text.
+
+The fix (`hreader.build_port_circuit(..., nslot=15)`, `fillbank.py`): the circuit gets slots up to 15 tokens before
+`)+`; a slot beyond the 4th fires only inside the nearest span (no ` (` between it and `)+`); its lookahead window
+grows to 15. Slots 1-4 keep the shipped bank (` (` + P, fitted on plain `(P)+c` text); slots 5-15 use a bank fitted
+on ` ( the the ... (P)+c` text (frozen host, pooled over filler lengths). Circuit vs Python reference: 0 mismatches
+(test_port_circuit, nslot 4 / 8 / 15). Evaluated on the saved step-2c channels (no retraining).
+
+End to end, T+L, 4-slot write -> whole-span write (all rows of `results/channel_R8.md`):
+
+| arm | literal | words | wk_b | ref_a | ref_b | comp_b |
+|---|---|---|---|---|---|---|
+| 0.6B newdim_lora | 98.0 -> 98.0 | 93.0 -> 93.0 | 35.0 -> 63.0 | 67.3 -> 68.7 | 13.0 -> 40.7 | 13.0 -> 24.3 |
+| 0.6B quiet_lora | 98.3 -> 98.3 | 94.3 -> 94.3 | 17.0 -> 31.0 | 88.0 -> 90.0 | 19.0 -> 42.7 | 13.0 -> 24.7 |
+| 1.7B newdim_lora | 97.3 -> 97.3 | 97.7 -> 97.7 | 22.7 -> 61.0 | 65.3 -> 66.0 | 17.0 -> 62.3 | 7.0 -> 22.7 |
+| 1.7B quiet_lora | 98.3 -> 98.3 | 97.7 -> 97.7 | 10.7 -> 37.3 | 51.0 -> 53.3 | 14.0 -> 41.3 | 7.7 -> 20.3 |
+
+No cell drops by more than 0.3 points; b-operands now reach their read accuracy (1.7B newdim_lora wk_b: read 62.0,
+end to end 61.0; ref_b 69.0 / 62.3).
+
+Disclosures: the first version refitted all 15 slots on the filler text, and it cost a-operands up to 33 points
+(0.6B quiet_lora ref_a 88.0 -> 55.0 with the filler only over digits and `*`, 66.7 over every token): the refit
+` (` + P slots, fitted with fillers in front, are what hurt. Keeping the shipped bank on slots 1-4 removed the loss.
+That bank split, the ` the` filler (picked with the text proxy, which uses the test items) and a symbol-only variant
+(`fillmix_sym`, equal to the 4-slot write on a-operands, recorded in the JSON) were chosen after seeing these test
+sets; no numeric parameter was tuned. The written ` the` vectors are a pooled fit, not exact per span length.

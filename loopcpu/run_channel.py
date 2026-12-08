@@ -25,6 +25,7 @@ sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(ROOT, "latent_write"))
 from lwv1 import load, setup, fit_writers, parse_int, DEV
 import tasks
 from hreader import PortImplant, digit_targets, snap, NSLOT
+from fillbank import fit_fill_bank
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--arm", required=True, choices=["newdim", "newdim_lora", "quiet_lora", "random_lora"])
@@ -34,6 +35,8 @@ ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--epochs", t
 ap.add_argument("--bs", type=int, default=16); ap.add_argument("--n_base", type=int, default=3000)
 ap.add_argument("--n_ext", type=int, default=3000); ap.add_argument("--kmax", type=int, default=16)
 ap.add_argument("--n", type=int, default=300)
+ap.add_argument("--filler", default=" the"); ap.add_argument("--load", action="store_true")
+ap.add_argument("--writes", default="keep,fill,fill_sym,fillmix,fillmix_sym"); ap.add_argument("--nslot_fill", type=int, default=15)
 args = ap.parse_args()
 R, L, ARM = args.R, args.L, args.arm
 USE_LORA = ARM.endswith("_lora"); NEWDIM = ARM.startswith("newdim")
@@ -238,7 +241,11 @@ def val():
 
 
 res["curve"] = []; step = 0
-for ep in range(args.epochs):
+if args.load:                                                 # evaluation only: reuse the saved trained parameters
+    saved = torch.load(OUT.replace(".json", ".pt"))
+    for p_, q_ in zip(params, saved["params"]): p_.data.copy_(q_.to(DEV))
+    old = json.load(open(OUT)); res.update({k: v for k, v in old.items() if k.startswith(("val_acc", "e2e_")) or k == "curve"})
+for ep in range(0 if args.load else args.epochs):
     random.Random(ep).shuffle(TRAIN)
     for i in range(0, len(TRAIN) - args.bs + 1, args.bs):
         ce, kl, ok = step_batch(TRAIN[i:i + args.bs])
@@ -251,9 +258,11 @@ for ep in range(args.epochs):
             log(f"step {step}/{nsteps} ce {ce.item():.4f} kl {kl.item():.5f} batch acc {ok.item():.3f}")
     res[f"val_acc_ep{ep}"] = val(); log("epoch", ep, "val span acc", res[f"val_acc_ep{ep}"]); save()
 for p in params: p.requires_grad_(False)
+if not args.load: torch.save({"params": [p.detach().cpu() for p in params], "args": vars(args)}, OUT.replace(".json", ".pt"))
 
 # ------------------------------------------------------------------ evaluation: read accuracy on test sets
-TS = {"words": [(a, b, c, tasks.query(a, b, c, "imp"), "") for a, b, c in S["test"]], **tasks.transfer_sets(args.n)}
+TS = {"literal": [(a, b, c, tasks.query(a, b, c, "lit"), "") for a, b, c in S["test"]],
+      "words": [(a, b, c, tasks.query(a, b, c, "imp"), "") for a, b, c in S["test"]], **tasks.transfer_sets(args.n)}
 P = {k: [PRE + f"Q: {q}\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}
 ANS = {k: [a * b + c for a, b, c, q, ctx in v] for k, v in TS.items()}
 
@@ -321,15 +330,22 @@ if lora:
 log("harm", res["harm"]); save()
 
 # ------------------------------------------------------------------ end to end: T+L with the trained channel as the port input
-if lora: lora.on = False
-ENC, _ = fit_writers(S, [L]); Wbank = {L: ENC[L].reshape(-1, D).to(DEV)}   # writer bank on the frozen host, as step 2
+if lora: lora.on = False                                      # writer banks are fitted on the frozen host, as step 2
+if nd: nd.on = False
+ENC, _ = fit_writers(S, [L]); ENCF = fit_fill_bank(S, [L], args.nslot_fill, args.filler)
 if lora: lora.on = True
+if nd: nd.on = True
 dummy = {"W": torch.zeros(D, 30), "b": torch.zeros(30)}
-imp = PortImplant(model, tok, Wbank, dummy, "TL", R, read_off=-1, kmax=args.kmax)
-imp._port = lambda h: setattr(imp, "latf", snap(read_logits(None, h), 0.0))     # trained channel -> the fixed port
-res["e2e"] = {}
-for k in TS:
-    if k == "templates": continue
-    res["e2e"][k] = acc_of(k, gen(P[k], imp))
-log("end to end T+L", {k: round(v * 100, 1) for k, v in res["e2e"].items()}); save()
+WRITES = {"keep": (NSLOT, {L: ENC[L].reshape(-1, D).to(DEV)}, "all"),            # the shipped 4-slot write
+          "fill": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "all"),  # every inner token (filler + " (" + P)
+          "fill_sym": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "sym")}   # filler only over digits / `*`
+# the shipped bank for the last 4 slots (" (" + P, fitted on plain "(P)+c" text) + the fill bank for slots 5..nslot only
+ENCM = torch.cat([ENCF[L][:args.nslot_fill - NSLOT], ENC[L]], 0).reshape(-1, D).to(DEV)
+WRITES["fillmix"] = (args.nslot_fill, {L: ENCM}, "all"); WRITES["fillmix_sym"] = (args.nslot_fill, {L: ENCM}, "sym")
+for wname in args.writes.split(","):
+    ns, Wb, fl = WRITES[wname]
+    imp = PortImplant(model, tok, Wb, dummy, "TL", R, read_off=-1, kmax=args.kmax, nslot=ns, fill=fl)
+    imp._port = lambda h, imp=imp: setattr(imp, "latf", snap(read_logits(None, h), 0.0))   # trained channel -> fixed port
+    res[f"e2e_{wname}"] = {k: acc_of(k, gen(P[k], imp)) for k in TS if k != "templates"}
+    log(f"end to end T+L, {wname} write", {k: round(v * 100, 1) for k, v in res[f"e2e_{wname}"].items()}); save()
 log("done")

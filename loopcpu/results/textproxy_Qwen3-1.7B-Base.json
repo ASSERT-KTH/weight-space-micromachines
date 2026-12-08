@@ -1,0 +1,191 @@
+{
+ "literal": {
+  "n_range": [
+   4,
+   4
+  ],
+  "example": {
+   "keep": "What is ( (138)+35?",
+   "zeros": "What is (0138)+35?",
+   "oracle": "What is (138)+35?",
+   "x": "What is ( (138)+35?",
+   "paren": "What is ( (138)+35?",
+   "the": "What is ( (138)+35?",
+   "phrase": "What is ( (138)+35?"
+  },
+  "keep": 0.9866666666666667,
+  "oracle": 0.99,
+  "x": 0.9866666666666667,
+  "paren": 0.9866666666666667,
+  "the": 0.9866666666666667,
+  "phrase": 0.9866666666666667
+ },
+ "words": {
+  "n_range": [
+   3,
+   5
+  ],
+  "example": {
+   "keep": "What is ( (138)+35?",
+   "zeros": "What is (0138)+35?",
+   "oracle": "What is (138)+35?",
+   "x": "What is ( (138)+35?",
+   "paren": "What is ( (138)+35?",
+   "the": "What is ( (138)+35?",
+   "phrase": "What is ( (138)+35?"
+  },
+  "keep": 0.98,
+  "oracle": 0.99,
+  "x": 0.88,
+  "paren": 0.9833333333333333,
+  "the": 0.9866666666666667,
+  "phrase": 0.9833333333333333
+ },
+ "wk_a": {
+  "n_range": [
+   8,
+   12
+  ],
+  "example": {
+   "keep": "What is (the number of holes on a (108)+39?",
+   "zeros": "What is (0000000108)+39?",
+   "oracle": "What is (108)+39?",
+   "x": "What is ( x x x x x x (108)+39?",
+   "paren": "What is ( ( ( ( ( ( ( (108)+39?",
+   "the": "What is ( the the the the the the (108)+39?",
+   "phrase": "What is ( which is the same as the (108)+39?"
+  },
+  "keep": 0.8866666666666667,
+  "oracle": 0.98,
+  "x": 0.08666666666666667,
+  "paren": 0.9533333333333334,
+  "the": 0.9533333333333334,
+  "phrase": 0.97
+ },
+ "wk_b": {
+  "n_range": [
+   9,
+   11
+  ],
+  "example": {
+   "keep": "What is (20*the number of notes (140)+13?",
+   "zeros": "What is (00000000140)+13?",
+   "oracle": "What is (140)+13?",
+   "x": "What is ( x x x x x x x (140)+13?",
+   "paren": "What is ( ( ( ( ( ( ( ( (140)+13?",
+   "the": "What is ( the the the the the the the (140)+13?",
+   "phrase": "What is ( which is the same as the value (140)+13?"
+  },
+  "keep": 0.07666666666666666,
+  "oracle": 0.9966666666666667,
+  "x": 0.07,
+  "paren": 0.9266666666666666,
+  "the": 0.98,
+  "phrase": 0.9933333333333333
+ },
+ "ref_a": {
+  "n_range": [
+   5,
+   7
+  ],
+  "example": {
+   "keep": "What is (Ben's (189)+96?",
+   "zeros": "What is (000189)+96?",
+   "oracle": "What is (189)+96?",
+   "x": "What is ( x x (189)+96?",
+   "paren": "What is ( ( ( (189)+96?",
+   "the": "What is ( the the (189)+96?",
+   "phrase": "What is ( which is (189)+96?"
+  },
+  "keep": 0.73,
+  "oracle": 0.9233333333333333,
+  "x": 0.22,
+  "paren": 0.8066666666666666,
+  "the": 0.9366666666666666,
+  "phrase": 0.9466666666666667
+ },
+ "ref_b": {
+  "n_range": [
+   6,
+   8
+  ],
+  "example": {
+   "keep": "What is (23 (138)+30?",
+   "zeros": "What is (000138)+30?",
+   "oracle": "What is (138)+30?",
+   "x": "What is ( x x (138)+30?",
+   "paren": "What is ( ( ( (138)+30?",
+   "the": "What is ( the the (138)+30?",
+   "phrase": "What is ( which is (138)+30?"
+  },
+  "keep": 0.03,
+  "oracle": 0.95,
+  "x": 0.016666666666666666,
+  "paren": 0.8666666666666667,
+  "the": 0.9433333333333334,
+  "phrase": 0.9066666666666666
+ },
+ "comp_a": {
+  "n_range": [
+   5,
+   7
+  ],
+  "example": {
+   "keep": "What is (Eva (154)+95?",
+   "zeros": "What is (000154)+95?",
+   "oracle": "What is (154)+95?",
+   "x": "What is ( x x (154)+95?",
+   "paren": "What is ( ( ( (154)+95?",
+   "the": "What is ( the the (154)+95?",
+   "phrase": "What is ( which is (154)+95?"
+  },
+  "keep": 0.7166666666666667,
+  "oracle": 0.89,
+  "x": 0.33,
+  "paren": 0.7966666666666666,
+  "the": 0.8733333333333333,
+  "phrase": 0.8633333333333333
+ },
+ "comp_b": {
+  "n_range": [
+   6,
+   8
+  ],
+  "example": {
+   "keep": "What is (29 (174)+65?",
+   "zeros": "What is (000174)+65?",
+   "oracle": "What is (174)+65?",
+   "x": "What is ( x x (174)+65?",
+   "paren": "What is ( ( ( (174)+65?",
+   "the": "What is ( the the (174)+65?",
+   "phrase": "What is ( which is (174)+65?"
+  },
+  "keep": 0.04,
+  "oracle": 0.93,
+  "x": 0.19,
+  "paren": 0.8133333333333334,
+  "the": 0.9,
+  "phrase": 0.8766666666666667
+ },
+ "heldout_num": {
+  "n_range": [
+   4,
+   5
+  ],
+  "example": {
+   "keep": "What is (se (153)+77?",
+   "zeros": "What is (00153)+77?",
+   "oracle": "What is (153)+77?",
+   "x": "What is ( x (153)+77?",
+   "paren": "What is ( ( (153)+77?",
+   "the": "What is ( the (153)+77?",
+   "phrase": "What is ( which (153)+77?"
+  },
+  "keep": 0.9533333333333334,
+  "oracle": 0.98,
+  "x": 0.78,
+  "paren": 0.9733333333333334,
+  "the": 0.98,
+  "phrase": 0.9766666666666667
+ }
+}

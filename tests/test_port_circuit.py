@@ -8,7 +8,7 @@ plain-Python mux (hreader.ref_spans).     python tests/test_port_circuit.py [N_S
 import os, sys, random
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "loopcpu"))
 import torch
-from hreader import (PortSpec, build_port_circuit, ref_spans, win_width, POLICIES, KF, NL, LOFFS, NSLOT, BLK, NP)
+from hreader import (PortSpec, build_port_circuit, ref_spans, win_width, kf_of, POLICIES, NL, NSLOT, BLK, NP)
 from micromachines.hdl import ReLUNet
 
 N_SEQ = int(sys.argv[1]) if len(sys.argv) > 1 else 400
@@ -41,13 +41,13 @@ def seq():
 
 
 sp = PortSpec
-def window(tstrs, kmax):
+def window(tstrs, kmax, nslot):
     KP = kmax - 1; T = len(tstrs); sym = torch.zeros(T, sp.NS)
     for j, t in enumerate(tstrs):
         for s_, texts in sp.TEXT.items():
             if t in texts: sym[j, sp.SI[s_]] = 1
-    allx = torch.cat([torch.zeros(KP, sp.NS), sym, torch.zeros(KF, sp.NS)])
-    W = win_width(kmax); return allx.unfold(0, W, 1).permute(0, 2, 1).reshape(T, W * sp.NS)
+    allx = torch.cat([torch.zeros(KP, sp.NS), sym, torch.zeros(kf_of(nslot), sp.NS)])
+    W = win_width(kmax, nslot); return allx.unfold(0, W, 1).permute(0, 2, 1).reshape(T, W * sp.NS)
 
 
 def rand_lat(T):
@@ -61,17 +61,19 @@ def rand_lat(T):
 seqs = [seq() for _ in range(N_SEQ)]
 lats = [rand_lat(len(s)) for s in seqs]
 fails = 0
-for kmax, ro in ((9, 0), (9, -1), (16, 0), (16, -1)):
+for kmax, ro, nslot, fill in ((9, 0, 4, "all"), (9, -1, 4, "all"), (16, 0, 4, "all"), (16, -1, 4, "all"), (16, 0, 15, "all"),
+                             (16, -1, 15, "all"), (12, -1, 8, "all"), (16, -1, 15, "sym"), (16, 0, 15, "sym")):
+    LOFFS = range(0, nslot + 1)
     for pol in POLICIES:
-        net = ReLUNet(build_port_circuit(pol, ro, kmax)); NF = NSLOT * BLK
-        bad = nslot = 0
+        net = ReLUNet(build_port_circuit(pol, ro, kmax, nslot, fill)); NF = nslot * BLK
+        bad = nfired = 0
         for tstrs, lat in zip(seqs, lats):
             T = len(tstrs)
             lp = torch.cat([lat, torch.zeros(LOFFS[-1], NL)])
             lwin = lp.unfold(0, len(LOFFS), 1).permute(0, 2, 1).reshape(T, len(LOFFS) * NL)
-            o = net(torch.cat([window(tstrs, kmax), lwin], -1)[None])[0]
+            o = net(torch.cat([window(tstrs, kmax, nslot), lwin], -1)[None])[0]
             F, G, P = o[:, :NF], o[:, NF + 1], o[:, NF]
-            ref = ref_spans(tstrs, lat, pol, ro, kmax); nslot += len(ref)
+            ref = ref_spans(tstrs, lat, pol, ro, kmax, nslot, fill); nfired += len(ref)
             fired = set((G > 0.5).nonzero().flatten().tolist())
             bad += len(fired ^ set(ref))
             for s_, (i, Pv, a, b) in ref.items():
@@ -80,7 +82,7 @@ for kmax, ro in ((9, 0), (9, -1), (16, 0), (16, -1)):
                 bad += int(not torch.equal(F[s_], want) or int(P[s_]) != Pv)
             nz = (o[:, :NF] != o[:, :NF].round()).any() or ((G != 0) & (G != 1)).any()
             bad += int(nz)
-        print(f"kmax {kmax:2d} policy {pol:8s} read_off {ro:+d}: {N_SEQ} sequences, {nslot} slots fired (reference), {bad} mismatches, "
+        print(f"kmax {kmax:2d} nslot {nslot:2d} fill {fill} policy {pol:8s} read_off {ro:+d}: {N_SEQ} sequences, {nfired} slots fired (reference), {bad} mismatches, "
               f"{net.n_units} units / {net.nnz} nnz")
         fails += bad
 print("TOTAL MISMATCHES", fails); print("PASS" if fails == 0 else "FAIL"); sys.exit(int(fails > 0))
