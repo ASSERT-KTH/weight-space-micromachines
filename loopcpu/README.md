@@ -201,3 +201,51 @@ LM head) project onto it. Natural occupancy = covariance of the residual enterin
   written at a few tokens (the operands), not an always-on bus.
 * What this does not show: that the host can learn to write there. That needs training (route 2 / RL), which is not
   started.
+
+## Step 2c: train the host to write into a fixed channel (2026-12-08)
+
+`run_channel.py`, results in `results/channel_R8.md` (+ per-arm JSON). The port reading is hand-written and fixed;
+what is trained is the writer. Read at the operand token (the token before `)+`) entering block R = 8; 30 logits.
+
+| arm | what is trained | port readout (fixed) |
+|---|---|---|
+| newdim | new output rows on o_proj / down_proj of blocks 0-7 into an extra 30-dim channel; host frozen | identity on the new channel |
+| newdim_lora | the same + rank-8 LoRA on q,k,v,o,gate,up,down of blocks 0-7 | identity on the new channel |
+| quiet_lora | LoRA only | projection on 30 quiet-subspace directions (dark.py criterion), mean removed, 1 learned temperature |
+| random_lora | LoRA only | the same on 30 random directions |
+
+Loss: cross entropy per digit group at every `)+` span + 1.0 * KL(frozen || trained) on the task prompts and on
+host-sampled text. 3 epochs over 5,700 prompts (half digits / words, half world-knowledge, bound and computed items
+built from the fit half of facts, names and things), AdamW 1e-3. Test: the other half of facts, names and things;
+a = 17 / 23 never trained. Single seed. About 8 min per arm on one GH200.
+
+Read accuracy, held-out (0.6B / 1.7B):
+
+| arm | heldout_num | wk_b | ref_a | ref_b | comp_b | wk_a, comp_a | text KL | (P)+c trained (frozen 93.7 / 92.3) |
+|---|---|---|---|---|---|---|---|---|
+| newdim | 33 / 32 | 2 / 3 | 20 / 23 | 5 / 6 | 6 / 3 | <= 9 | 0 (bit-identical) | 93.7 / 92.3 |
+| newdim_lora | 86 / 100 | 64 / 62 | 74 / 83 | 45 / 69 | 25 / 27 | <= 12 | 0.053 / 0.043 | 93.0 / 88.0 |
+| quiet_lora | 86 / 100 | 32 / 35 | **98** / 64 | 46 / 44 | 26 / 22 | <= 9 | 0.031 / 0.020 | 90.3 / 91.3 |
+| random_lora | 63 / 100 | 20 / 33 | 65 / 57 | 33 / 30 | 24 / 24 | <= 11 | 0.044 / 0.024 | 92.7 / 91.3 |
+
+Findings:
+* **Training the host is what generalizes.** The frozen-host add-on fits the training spans (93.5% val) but stays at
+  linear-probe level on held-out names, things and facts (bound a 20-23%). With LoRA, the host learns to put the
+  bound value at the operand token: 0.6B quiet_lora reads held-out bound a 98.3% (end to end 88.0%, plain host 4.7%).
+* **New dimension vs quiet subspace.** On 1.7B the new dimension reads best on every hard set (bound a 83, bound b
+  69, world-knowledge b 62); on 0.6B quiet wins on bound a (98 vs 74) and ties on bound b. The quiet subspace beats a
+  random one in every cell, at equal or lower harm (agrees with dark.py).
+* **The new dimension is not free once the host is trained.** Its channel costs nothing by itself (bit-identical
+  logits with the rows alone), but newdim_lora has the highest text KL (0.043-0.053) and the largest (P)+c drop on
+  1.7B (92.3 -> 88.0). The rows read the host's own attention and MLP activations, so LoRA reshapes activations the
+  host also uses; in quiet_lora the LoRA is pushed toward directions little else reads.
+* **Still unsolved:** computed operands (comp_b 22-27% against a 17% chance floor for b; comp_a <= 12%): the host
+  does not do the arithmetic in 8 blocks. World-knowledge a: 0% in every arm. Its fit and test facts share almost no
+  values (fit 12, 15, 20, 26; test 13, 14, 16, 18, 24, 28), so the channel would have to emit digit pairs it never
+  produced in that context.
+* **End to end loses more on b-operands than reading does** (e.g. 1.7B newdim_lora bound b: read 69, end to end 17;
+  bound a: 83 -> 65). Hypothesis, not yet tested: the write covers only the 4 tokens before `)+`, so in
+  `(23*Ben's stamps)+` the literal `23` stays outside the window and visible to the host, while `(Ben's marbles*9)+`
+  leaves no digits outside. Next check: widen the write to the whole parenthesized span.
+
+Harm cost of every LoRA arm: 5-9% of next-token argmaxes change on held-out host text (beta = 1, not swept).
