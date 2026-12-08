@@ -1,7 +1,9 @@
 """Train the host (or an add-on) to write operand digits into a channel that a FIXED, hand-written port reads.
 
-python loopcpu/run_channel.py --arm {newdim,newdim_lora,quiet_lora,random_lora} [--R 8]
-    -> loopcpu/out/channel_<arm>_R<R>_<model>.json
+python loopcpu/run_channel.py --arm {newdim,newdim_lora,quiet_lora,random_lora} [--R 8] [--beta 1] [--Ls 8,12]
+    -> $LC_OUT/channel_<arm>_R<R>_b<beta>_<model>_<split>.json (+ .pt with the trained parameters)
+    --split dev (default) trains and scores the dev sets; --split test --load scores saved parameters on the test sets
+    (tasks.transfer_sets / literal_sets): run it only for configurations fixed on dev (select_dev.py).
 
 Channels (read at the operand token = the token before `)+`, entering block R; 30 logits = a tens, a units, b):
   newdim       a new 30-dim residual channel s. Blocks l < R write to it through new output rows on o_proj and
@@ -36,13 +38,18 @@ ap.add_argument("--bs", type=int, default=16); ap.add_argument("--n_base", type=
 ap.add_argument("--n_ext", type=int, default=3000); ap.add_argument("--kmax", type=int, default=16)
 ap.add_argument("--n", type=int, default=300)
 ap.add_argument("--filler", default=" the"); ap.add_argument("--load", action="store_true")
-ap.add_argument("--writes", default="keep,fill,fill_sym,fillmix,fillmix_sym"); ap.add_argument("--nslot_fill", type=int, default=15)
+ap.add_argument("--writes", default="keep,fillmix,fillmix_sym"); ap.add_argument("--nslot_fill", type=int, default=15)
+ap.add_argument("--Ls", default="", help="write layers for the end-to-end eval (default: --L); only L >= R are used")
+ap.add_argument("--split", default="dev", choices=["dev", "test"])
 args = ap.parse_args()
 R, L, ARM = args.R, args.L, args.arm
+LS = [l for l in (map(int, args.Ls.split(",")) if args.Ls else [L]) if l >= R]
+assert args.split == "dev" or args.load, "the test split only scores saved parameters (--load), after selection on dev"
 USE_LORA = ARM.endswith("_lora"); NEWDIM = ARM.startswith("newdim")
 TAG = os.environ.get("LW_MODEL", "Qwen/Qwen3-0.6B-Base").split("/")[-1]
 OUTD = os.environ.get("LC_OUT", os.path.join(HERE, "out")); os.makedirs(OUTD, exist_ok=True)
-OUT = os.path.join(OUTD, f"channel_{ARM}_R{R}_{TAG}.json")
+STEM = os.path.join(OUTD, f"channel_{ARM}_R{R}_b{args.beta:g}_{TAG}")
+OUT = f"{STEM}_{args.split}.json"; PT = f"{STEM}.pt"
 t0 = time.time(); log = lambda *a: print(f"[{time.time()-t0:7.1f}s]", *a, flush=True)
 torch.manual_seed(0); random.seed(0)
 
@@ -133,7 +140,7 @@ if not NEWDIM:
 # ------------------------------------------------------------------ data
 rng = random.Random(23)
 def shot_prompt(items, q): return "".join(f"Q: {tasks.query(a, b, c, f)}\nA: {a*b+c}\n\n" for a, b, c, f in items) + f"Q: {q}\nA: "
-def base_pool(n, seed): return [it for it in tasks.fit_items(S["test"], n * 2, seed=seed) if it[0] not in tasks.HOLD_A][:n]
+def base_pool(n, seed): return [it for it in tasks.fit_items(S["test"], n * 2, seed=seed) if it[0] not in tasks.HOLD_ALL][:n]
 
 
 FIT = base_pool(args.n_base, 17); SH = base_pool(4 * (args.n_base + args.n_ext), 29)
@@ -242,9 +249,10 @@ def val():
 
 res["curve"] = []; step = 0
 if args.load:                                                 # evaluation only: reuse the saved trained parameters
-    saved = torch.load(OUT.replace(".json", ".pt"))
+    saved = torch.load(PT)
     for p_, q_ in zip(params, saved["params"]): p_.data.copy_(q_.to(DEV))
-    old = json.load(open(OUT)); res.update({k: v for k, v in old.items() if k.startswith(("val_acc", "e2e_")) or k == "curve"})
+    if os.path.exists(f"{STEM}_dev.json"):
+        old = json.load(open(f"{STEM}_dev.json")); res.update({k: v for k, v in old.items() if k.startswith("val_acc") or k == "curve"})
 for ep in range(0 if args.load else args.epochs):
     random.Random(ep).shuffle(TRAIN)
     for i in range(0, len(TRAIN) - args.bs + 1, args.bs):
@@ -258,11 +266,12 @@ for ep in range(0 if args.load else args.epochs):
             log(f"step {step}/{nsteps} ce {ce.item():.4f} kl {kl.item():.5f} batch acc {ok.item():.3f}")
     res[f"val_acc_ep{ep}"] = val(); log("epoch", ep, "val span acc", res[f"val_acc_ep{ep}"]); save()
 for p in params: p.requires_grad_(False)
-if not args.load: torch.save({"params": [p.detach().cpu() for p in params], "args": vars(args)}, OUT.replace(".json", ".pt"))
+if not args.load: torch.save({"params": [p.detach().cpu() for p in params], "args": vars(args)}, PT)
 
 # ------------------------------------------------------------------ evaluation: read accuracy on test sets
-TS = {"literal": [(a, b, c, tasks.query(a, b, c, "lit"), "") for a, b, c in S["test"]],
-      "words": [(a, b, c, tasks.query(a, b, c, "imp"), "") for a, b, c in S["test"]], **tasks.transfer_sets(args.n)}
+SEEN = [(a, b, c) for a, b, c, _ in FIT + SH]
+TS = {**tasks.literal_sets(S["test"], args.n, split=args.split, avoid=SEEN), **tasks.transfer_sets(args.n, split=args.split)}
+res["split"] = args.split
 P = {k: [PRE + f"Q: {q}\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}
 ANS = {k: [a * b + c for a, b, c, q, ctx in v] for k, v in TS.items()}
 
@@ -305,7 +314,7 @@ def harm():
 
 
 @torch.no_grad()
-def gen(prompts, imp=None):
+def gen(prompts, imp=None, L=L):
     outs = []
     for i in range(0, len(prompts), 50):
         e = enc(prompts[i:i + 50])
@@ -332,20 +341,22 @@ log("harm", res["harm"]); save()
 # ------------------------------------------------------------------ end to end: T+L with the trained channel as the port input
 if lora: lora.on = False                                      # writer banks are fitted on the frozen host, as step 2
 if nd: nd.on = False
-ENC, _ = fit_writers(S, [L]); ENCF = fit_fill_bank(S, [L], args.nslot_fill, args.filler)
+ENC, _ = fit_writers(S, LS); ENCF = fit_fill_bank(S, LS, args.nslot_fill, args.filler)
 if lora: lora.on = True
 if nd: nd.on = True
 dummy = {"W": torch.zeros(D, 30), "b": torch.zeros(30)}
-WRITES = {"keep": (NSLOT, {L: ENC[L].reshape(-1, D).to(DEV)}, "all"),            # the shipped 4-slot write
-          "fill": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "all"),  # every inner token (filler + " (" + P)
-          "fill_sym": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "sym")}   # filler only over digits / `*`
-# the shipped bank for the last 4 slots (" (" + P, fitted on plain "(P)+c" text) + the fill bank for slots 5..nslot only
-ENCM = torch.cat([ENCF[L][:args.nslot_fill - NSLOT], ENC[L]], 0).reshape(-1, D).to(DEV)
-WRITES["fillmix"] = (args.nslot_fill, {L: ENCM}, "all"); WRITES["fillmix_sym"] = (args.nslot_fill, {L: ENCM}, "sym")
-for wname in args.writes.split(","):
-    ns, Wb, fl = WRITES[wname]
-    imp = PortImplant(model, tok, Wb, dummy, "TL", R, read_off=-1, kmax=args.kmax, nslot=ns, fill=fl)
-    imp._port = lambda h, imp=imp: setattr(imp, "latf", snap(read_logits(None, h), 0.0))   # trained channel -> fixed port
-    res[f"e2e_{wname}"] = {k: acc_of(k, gen(P[k], imp)) for k in TS if k != "templates"}
-    log(f"end to end T+L, {wname} write", {k: round(v * 100, 1) for k, v in res[f"e2e_{wname}"].items()}); save()
+for L in LS:
+    # the shipped 4-slot write / every inner token with the refitted fill bank / the same over digits and `*` only /
+    # the shipped bank for the last 4 slots (" (" + P, fitted on plain "(P)+c" text) + the fill bank for slots 5..nslot
+    ENCM = torch.cat([ENCF[L][:args.nslot_fill - NSLOT], ENC[L]], 0).reshape(-1, D).to(DEV)
+    WRITES = {"keep": (NSLOT, {L: ENC[L].reshape(-1, D).to(DEV)}, "all"),
+              "fill": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "all"),
+              "fill_sym": (args.nslot_fill, {L: ENCF[L].reshape(-1, D).to(DEV)}, "sym"),
+              "fillmix": (args.nslot_fill, {L: ENCM}, "all"), "fillmix_sym": (args.nslot_fill, {L: ENCM}, "sym")}
+    for wname in args.writes.split(","):
+        ns, Wb, fl = WRITES[wname]
+        imp = PortImplant(model, tok, Wb, dummy, "TL", R, read_off=-1, kmax=args.kmax, nslot=ns, fill=fl)
+        imp._port = lambda h, imp=imp: setattr(imp, "latf", snap(read_logits(None, h), 0.0))   # trained channel -> fixed port
+        res[f"e2e_{wname}_L{L}"] = {k: acc_of(k, gen(P[k], imp, L)) for k in TS if k != "templates"}
+        log(f"end to end T+L, L={L}, {wname} write", {k: round(v * 100, 1) for k, v in res[f"e2e_{wname}_L{L}"].items()}); save()
 log("done")

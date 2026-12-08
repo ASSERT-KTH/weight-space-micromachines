@@ -290,3 +290,48 @@ Disclosures: the first version refitted all 15 slots on the filler text, and it 
 That bank split, the ` the` filler (picked with the text proxy, which uses the test items) and a symbol-only variant
 (`fillmix_sym`, equal to the 4-slot write on a-operands, recorded in the JSON) were chosen after seeing these test
 sets; no numeric parameter was tuned. The written ` the` vectors are a pooled fit, not exact per span length.
+
+## Step 2e: dev / test split (2026-12-09)
+
+Every choice in steps 2b-2d (read layer R, write layer L, filler, bank split, arm settings) was made looking at the
+`tasks.transfer_sets` items, so those are **dev** sets from here on (`split="dev"`, byte-identical to the old sets).
+A new **test** split (`split="test"`) uses pools nothing has seen: 12 new world-knowledge facts for a and 15 for b
+(`FACTS_A_TEST`, `FACTS_B_TEST`, e.g. "pounds in a stone", "bits in a byte"), new names and things (Max, Ivy, Dan, Liz;
+shirts, rocks, cups, keys), held-out numbers a = 19 / 27, four new templates, and fresh literal / words triples.
+
+**Leak found and fixed.** Before this step, `tasks.transfer_fit_items` did not exclude 17 and 23: 261 of the 3000
+extra training items had a = 17 or 23 (as digits in b-items, as bound or computed values in a-items). So the
+`heldout_num` column of the step-2b *reference* probe and of every step-2c / 2d channel arm is not a clean
+unseen-number test (the step-2 / 2b *base* probe, fitted on digits and words only, did exclude them). From this step
+on no fit or training item has a in `HOLD_ALL` = (17, 23, 19, 27).
+
+**Protocol** (fixed before the sweep ran; `select_dev.py`):
+
+* dev score = unweighted mean end-to-end accuracy over the 9 dev sets (literal, words, heldout_num, wk_a, wk_b,
+  ref_a, ref_b, comp_a, comp_b).
+* channels: each arm (newdim, newdim_lora, quiet_lora, random_lora) retrained at R in {4, 8, 12} and, for the LoRA
+  arms, beta (KL weight) in {0.3, 1, 3}; end to end at every L in {4, 8, 12} with L >= R and each write (4-slot,
+  fillmix, fillmix_sym). Per (model, arm, beta), the (R, L, write) with the best dev score; ties go to smaller R, then
+  smaller L, then the simpler write. Headline beta per arm: the best dev score with text KL <= 0.05.
+* frozen port (step 2 / 2b): per probe (base, ref), the (R, L) cell of the T+L grid with the best dev score.
+* the test split is scored once, only for the selected configurations (`run_channel.py --split test` refuses to
+  run without `--load`).
+
+## Step 3a / 3b: CPU step and halt loop (2026-12-09)
+
+`cpu.py`: one instruction per call, compiled with `micromachines/hdl` (853 units, 4648 nonzero weights, 8 ReLU layers
+per step). State: one-hot PC over 16 slots, HALT flag, step counter, 4 registers of 5 decimal digits (integer wires),
+and the program as a ROM section of the state (576 wires: op one-hot, r / s one-hot, 5 immediate digits, jump target
+one-hot per slot), so one set of weights runs any program. ISA: SET, MOV, ADD (mod 10^5), SUB (saturating at 0),
+DEC, JZ, JMP, HALT; no MUL, so `(a*b)+c` is an ADD / DEC loop. Loops: `run_var` (data-dependent, logs steps per item)
+and `run_fixed` (always BUDGET masked iterations, for CUDA-graph capture); timeout -> G = 0 (silent).
+
+`tests/test_cpu.py` (job 6377043, CPU and CUDA, seeds 0 and 1): compiled step vs a pure-Python interpreter on random
+programs (every ROM field random, random start PC including past the end, halted starts): **0 state mismatches** over
+320,000 compared steps; task programs (500 random inputs per family): 0 wrong; fixed and variable loops give identical
+final states at budgets 40 and 300; a timeout gives G = 0 and an all-zero output.
+
+Step counts (min / median / max over 500 inputs): mul_add (a 11-29, b 3-9) 14 / 26 / 38; sum(1..n)+c (n 1-30)
+6 / 62 / 122; gcd(a,b)+c (a, b 1-99, by subtraction) 8 / ~78 / ~700; fib(n)+c (n 0-24) 3 / 45 / 87.
+Open for 3c: results reach 5 digits (fib(24)+99 = 46467) but the writer bank writes 3, so either widen the writer or
+cap the task ranges; registers are integer digits, so the writer needs a one-hot (eq-gate) layer in front.

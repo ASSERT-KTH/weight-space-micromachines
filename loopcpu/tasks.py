@@ -117,37 +117,84 @@ def comp_item(r, which, names, things):
     return a, b, c, ctx + (f"What is ({n}'s {x}*{b})+{c}?" if which == "a" else f"What is ({a}*{n}'s {x})+{c}?"), ctx
 
 
-def held_item(r):
-    """a in HOLD_A, written as digits or words (either operand form)."""
+def held_item(r, hold=HOLD_A):
+    """a in hold, written as digits or words (either operand form)."""
     while True:
-        a, b = r.choice(HOLD_A), r.randint(4, 9)
+        a, b = r.choice(hold), r.randint(4, 9)
         if ok_ab(a, b): break
     c = r.randint(10, 99)
     return a, b, c, query(a, b, c, r.choice(FORMS)), ""
 
 
-def template_item(r):
+def template_item(r, templates=TEMPLATES, avoid=HOLD_A):
     while True:
         a, b = r.randint(11, 29), r.randint(4, 9)
-        if ok_ab(a, b) and a not in HOLD_A: break
+        if ok_ab(a, b) and a not in avoid: break
     c = r.randint(10, 99); wa, wb = operands(a, b, r.choice(FORMS))
-    return a, b, c, r.choice(TEMPLATES).format(x=wa, y=wb, c=c), ""
+    return a, b, c, r.choice(templates).format(x=wa, y=wb, c=c), ""
 
 
-def transfer_sets(n=300, seed=41):
-    """Test sets (facts from half 1, names/things from the second half). Items: (a, b, c, query, context)."""
+# ------------------------------------------------------------------ dev / test split (added 2026-12-09)
+# Every choice made so far (read layer R, write layer L, filler, bank split, arm settings) was made looking at the sets
+# above, so they are now the DEV sets. The TEST sets below use facts, names, things, held-out numbers and templates that
+# no fitted part and no choice has seen; they are scored once, after every choice is fixed on dev.
+FACTS_A_TEST = [("pounds in a stone", 14), ("edges on a cube", 12), ("signs of the zodiac", 12),
+                ("lines in a sonnet", 14), ("players on a rugby union team", 15), ("chess pieces each player starts with", 16),
+                ("years in a score", 20), ("standard amino acids", 20), ("letters in the Greek alphabet", 24),
+                ("cents in a quarter", 25), ("faces on a dodecahedron", 12), ("players on an Australian rules football team", 18)]
+FACTS_B_TEST = [("legs on a cow", 4), ("chambers in a human heart", 4), ("strings on a violin", 4),
+                ("vowels in the English alphabet", 5), ("rings on the Olympic flag", 5), ("legs on an ant", 6),
+                ("players on a volleyball team", 6), ("wonders of the ancient world", 7), ("deadly sins", 7),
+                ("sides of a heptagon", 7), ("bits in a byte", 8), ("vertices on a cube", 8), ("legs on a scorpion", 8),
+                ("muses in Greek mythology", 9), ("squares in a tic-tac-toe grid", 9)]
+NAMES_TEST = ["Max", "Ivy", "Dan", "Liz"]
+THINGS_TEST = ["shirts", "rocks", "cups", "keys"]
+HOLD_A_TEST = (19, 27)
+TEMPLATES_TEST = ["Evaluate ({x}*{y})+{c}.", "What do you get from ({x}*{y})+{c}?", "Work out ({x}*{y})+{c}.",
+                  "Please solve ({x}*{y})+{c}."]
+HOLD_ALL = HOLD_A + HOLD_A_TEST          # never the value of a in any training / fitting item
+
+
+def transfer_sets(n=300, seed=41, split="dev"):
+    """dev: facts from half 1, names/things from the second half, HOLD_A, TEMPLATES (the sets used for every choice so
+    far; identical to the pre-split 'test' sets). test: the *_TEST pools. Items: (a, b, c, query, context)."""
+    if split == "dev":
+        fa, fb, nm, th, hold, tpl = FACTS_A[1::2], FACTS_B[1::2], NAMES[4:], THINGS[4:], HOLD_A, TEMPLATES
+    elif split == "test":
+        fa, fb, nm, th, hold, tpl = FACTS_A_TEST, FACTS_B_TEST, NAMES_TEST, THINGS_TEST, HOLD_A_TEST, TEMPLATES_TEST
+        seed = seed + 1000
+    else: raise ValueError(split)
     r = random.Random(seed)
-    fa, fb = FACTS_A[1::2], FACTS_B[1::2]; nm, th = NAMES[4:], THINGS[4:]
     return {"wk_a": [wk_item(r, "a", fa) for _ in range(n)], "wk_b": [wk_item(r, "b", fb) for _ in range(n)],
             "ref_a": [ref_item(r, "a", nm, th) for _ in range(n)], "ref_b": [ref_item(r, "b", nm, th) for _ in range(n)],
             "comp_a": [comp_item(r, "a", nm, th) for _ in range(n)], "comp_b": [comp_item(r, "b", nm, th) for _ in range(n)],
-            "heldout_num": [held_item(r) for _ in range(n)], "templates": [template_item(r) for _ in range(n)]}
+            "heldout_num": [held_item(r, hold) for _ in range(n)],
+            "templates": [template_item(r, tpl, HOLD_A if split == "dev" else HOLD_ALL) for _ in range(n)]}
+
+
+def literal_sets(dev_triples, n=300, seed=61, split="dev", avoid=()):
+    """literal / words buckets. dev: the shipped test triples. test: fresh triples (no dev triple, no triple in avoid,
+    a not in HOLD_ALL)."""
+    if split == "dev": tr = list(dev_triples)
+    else:
+        bad = set(dev_triples) | set(avoid)
+        tr = [(a, b, c) for a, b, c, _ in fit_items(list(bad), 3 * n, seed=seed) if a not in HOLD_ALL][:n]
+    return {"literal": [(a, b, c, query(a, b, c, "lit"), "") for a, b, c in tr],
+            "words": [(a, b, c, query(a, b, c, "imp"), "") for a, b, c in tr]}
 
 
 def transfer_fit_items(n, seed=43):
-    """Fit items for the REFERENCE probe only (it sees these kinds of items, never the test facts, names or things)."""
+    """Fit / training items with world-knowledge, bound and computed operands (fit halves of the facts, names and
+    things). No item has a in HOLD_ALL (before 2026-12-09 about 9% had a in HOLD_A, which leaked the dev 'unseen
+    numbers' into the reference probe and the step-2c channels)."""
     r = random.Random(seed)
     fa, fb = FACTS_A[0::2], FACTS_B[0::2]; nm, th = NAMES[:4], THINGS[:4]
     gens = [lambda: wk_item(r, "a", fa), lambda: wk_item(r, "b", fb), lambda: ref_item(r, "a", nm, th),
             lambda: ref_item(r, "b", nm, th), lambda: comp_item(r, "a", nm, th), lambda: comp_item(r, "b", nm, th)]
-    return [gens[i % len(gens)]() for i in range(n)]
+    out = []
+    for i in range(n):
+        while True:
+            it = gens[i % len(gens)]()
+            if it[0] not in HOLD_ALL: break
+        out.append(it)
+    return out

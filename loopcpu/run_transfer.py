@@ -1,9 +1,10 @@
 """Transfer test of the latent port: does a probe fitted on digits and number words read operands that are in no token?
 
-python loopcpu/run_transfer.py [--nfit 4000] [--nfit_ref 3000]     -> loopcpu/out/transfer_<model>.json
+python loopcpu/run_transfer.py [--nfit 4000] [--nfit_ref 3000] [--split dev]  -> $LC_OUT/transfer_<model>_<split>.json
+    --split test: the held-out test sets (tasks.transfer_sets(split="test")); pass the --Rs / --grid chosen on dev.
 
 Probes (ridge per digit, as step 2; fitted at every `)+` of prompts with random few-shot examples):
-  base  digits and number words only; never sees a in {17, 23}, a world-knowledge phrase, a name or a computed value
+  base  digits and number words only; never sees a in tasks.HOLD_ALL, a world-knowledge phrase, a name or a computed value
   ref   base data + world-knowledge items (other facts), bound and computed items (other names and things):
         an upper reference for "is the value linearly readable at all here", not a zero-shot port
 Test categories (300 items each): words (the step-2 implied bucket), heldout_num (a = 17 or 23), wk_a / wk_b (a fact
@@ -26,19 +27,20 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--nfit", type=int, default=4000); ap.add_argument("--nfit_ref", type=int, default=3000)
 ap.add_argument("--Rs", default="2,4,6,8,10,12,14,16"); ap.add_argument("--grid", default="4:8,8:8,4:12,8:12,12:12")
 ap.add_argument("--kmax", type=int, default=16); ap.add_argument("--n", type=int, default=300)
+ap.add_argument("--split", default="dev", choices=["dev", "test"])
 args = ap.parse_args()
 RS = [int(x) for x in args.Rs.split(",")]; GRID = [tuple(int(v) for v in g.split(":")) for g in args.grid.split(",")]
 LS = sorted({L for _, L in GRID}); READ_OFF = -1
 TAG = os.environ.get("LW_MODEL", "Qwen/Qwen3-0.6B-Base").split("/")[-1]
 OUTD = os.environ.get("LC_OUT", os.path.join(HERE, "out")); os.makedirs(OUTD, exist_ok=True)
-OUT = os.path.join(OUTD, f"transfer_{TAG}.json")
+OUT = os.path.join(OUTD, f"transfer_{TAG}_{args.split}.json")
 BS = 50; t0 = time.time()
 log = lambda *a: print(f"[{time.time()-t0:7.1f}s]", *a, flush=True)
 torch.manual_seed(0)
 
 tok, model = load()
 S = setup("muladd", "mid"); PRE = S["prefix"]
-res = {"model": TAG, "read_off": READ_OFF, "kmax": args.kmax, "Rs": RS, "grid": GRID}
+res = {"model": TAG, "read_off": READ_OFF, "kmax": args.kmax, "Rs": RS, "grid": GRID, "split": args.split}
 save = lambda: json.dump(res, open(OUT, "w"), indent=1)
 
 
@@ -48,9 +50,13 @@ def enc_batch(ps): return tok(ps, return_tensors="pt", padding=True, add_special
 
 
 # ------------------------------------------------------------------ test sets
-TS = tasks.transfer_sets(args.n)
-words = [(a, b, c, tasks.query(a, b, c, "imp"), "") for a, b, c in S["test"]]
-TS = {"words": words, **TS}
+def base_pool(n, seed):
+    return [it for it in tasks.fit_items(S["test"], n * 2, seed=seed) if it[0] not in tasks.HOLD_ALL][:n]
+
+
+FIT = base_pool(args.nfit, 17); SHOTS = base_pool(4 * (args.nfit + args.nfit_ref), 29)
+TS = {**tasks.literal_sets(S["test"], args.n, split=args.split, avoid=[(a, b, c) for a, b, c, _ in FIT + SHOTS]),
+      **tasks.transfer_sets(args.n, split=args.split)}
 CATS = list(TS); E2E = [k for k in CATS if k != "templates"]
 P = {k: [PRE + f"Q: {q}\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}
 P_or = {k: [PRE + f"Q: {ctx}What is ({a*b})+{c}?\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}
@@ -78,7 +84,8 @@ def knows(facts):
     return out
 
 
-res["fact_check"] = {**knows(tasks.FACTS_A), **knows(tasks.FACTS_B)}
+res["fact_check"] = ({**knows(tasks.FACTS_A), **knows(tasks.FACTS_B)} if args.split == "dev" else
+                     {**knows(tasks.FACTS_A_TEST), **knows(tasks.FACTS_B_TEST)})
 KNOWN = {ph for ph, (v, g) in res["fact_check"].items() if v == g}
 log("host knows", len(KNOWN), "of", len(res["fact_check"]), "facts; wrong:",
     {ph: vg for ph, vg in res["fact_check"].items() if ph not in KNOWN}); save()
@@ -100,11 +107,6 @@ def shot_prompt(items, query_text):
     return "".join(f"Q: {tasks.query(a, b, c, f)}\nA: {a*b+c}\n\n" for a, b, c, f in items) + f"Q: {query_text}\nA: "
 
 
-def base_pool(n, seed):
-    return [it for it in tasks.fit_items(S["test"], n * 2, seed=seed) if it[0] not in tasks.HOLD_A][:n]
-
-
-FIT = base_pool(args.nfit, 17); SHOTS = base_pool(4 * (args.nfit + args.nfit_ref), 29)
 P_base, AB_base = [], []
 for k, (a, b, c, f) in enumerate(FIT):
     sh = SHOTS[4 * k:4 * k + 4]
