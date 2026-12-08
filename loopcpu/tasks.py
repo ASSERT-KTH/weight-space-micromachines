@@ -138,15 +138,18 @@ def template_item(r, templates=TEMPLATES, avoid=HOLD_A):
 # Every choice made so far (read layer R, write layer L, filler, bank split, arm settings) was made looking at the sets
 # above, so they are now the DEV sets. The TEST sets below use facts, names, things, held-out numbers and templates that
 # no fitted part and no choice has seen; they are scored once, after every choice is fixed on dev.
-FACTS_A_TEST = [("pounds in a stone", 14), ("edges on a cube", 12), ("signs of the zodiac", 12),
-                ("lines in a sonnet", 14), ("players on a rugby union team", 15), ("chess pieces each player starts with", 16),
-                ("years in a score", 20), ("standard amino acids", 20), ("letters in the Greek alphabet", 24),
-                ("cents in a quarter", 25), ("faces on a dodecahedron", 12), ("players on an Australian rules football team", 18)]
-FACTS_B_TEST = [("legs on a cow", 4), ("chambers in a human heart", 4), ("strings on a violin", 4),
-                ("vowels in the English alphabet", 5), ("rings on the Olympic flag", 5), ("legs on an ant", 6),
-                ("players on a volleyball team", 6), ("wonders of the ancient world", 7), ("deadly sins", 7),
-                ("sides of a heptagon", 7), ("bits in a byte", 8), ("vertices on a cube", 8), ("legs on a scorpion", 8),
-                ("muses in Greek mythology", 9), ("squares in a tic-tac-toe grid", 9)]
+# Test facts: kept only if both hosts answered "What is the number of <phrase>?" right in a pre-test check (scratch
+# factcheck, the run_transfer probe; a knowledge filter, no port or channel involved), and no rewording of a dev / fit fact.
+FACTS_A_TEST = [("pounds in a stone", 14), ("edges on a cube", 12), ("signs of the zodiac", 12), ("lines in a sonnet", 14),
+                ("players on a rugby union team", 15), ("chess pieces each player starts with", 16),
+                ("standard amino acids", 20), ("letters in the Greek alphabet", 24), ("cents in a quarter", 25),
+                ("eggs in a baker's dozen", 13), ("years in a decade and a half", 15), ("sides of a dodecagon", 12),
+                ("teeth in a child's first set", 20), ("karats in pure gold", 24)]
+FACTS_B_TEST = [("legs on a cow", 4), ("legs on a horse", 4), ("cups in a quart", 4), ("quarts in a gallon", 4),
+                ("vowels in the English alphabet", 5), ("fingers on a glove", 5), ("nickels in a quarter", 5),
+                ("legs on an ant", 6), ("legs on a beetle", 6), ("deadly sins", 7), ("sides of a heptagon", 7),
+                ("Harry Potter books", 7), ("bits in a byte", 8), ("vertices on a cube", 8), ("legs on a scorpion", 8),
+                ("ounces in a cup", 8), ("squares in a tic-tac-toe grid", 9)]
 NAMES_TEST = ["Max", "Ivy", "Dan", "Liz"]
 THINGS_TEST = ["shirts", "rocks", "cups", "keys"]
 HOLD_A_TEST = (19, 27)

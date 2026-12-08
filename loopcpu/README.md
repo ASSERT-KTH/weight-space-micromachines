@@ -295,7 +295,7 @@ sets; no numeric parameter was tuned. The written ` the` vectors are a pooled fi
 
 Every choice in steps 2b-2d (read layer R, write layer L, filler, bank split, arm settings) was made looking at the
 `tasks.transfer_sets` items, so those are **dev** sets from here on (`split="dev"`, byte-identical to the old sets).
-A new **test** split (`split="test"`) uses pools nothing has seen: 12 new world-knowledge facts for a and 15 for b
+A new **test** split (`split="test"`) uses pools nothing has seen: 14 new world-knowledge facts for a and 17 for b, each answered correctly by both hosts in a pre-test knowledge check
 (`FACTS_A_TEST`, `FACTS_B_TEST`, e.g. "pounds in a stone", "bits in a byte"), new names and things (Max, Ivy, Dan, Liz;
 shirts, rocks, cups, keys), held-out numbers a = 19 / 27, four new templates, and fresh literal / words triples.
 
