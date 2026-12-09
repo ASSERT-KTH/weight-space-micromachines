@@ -101,6 +101,10 @@ ap.add_argument('--probe_tool', default='', help='TOOL:SUBPREFIX, e.g. order_gen
 ap.add_argument('--deadline', default='', help='HH:MM UTC; at u5 cut prompts/update so the run (incl. final evals) fits')
 ap.add_argument('--hf_check', type=int, default=1, help='u1: |logp sampler - logp HF teacher-forced| on sampled tokens')
 ap.add_argument('--loo_at', default='', help='LIB: leave-one-out dev evals at these updates (default: final)')
+ap.add_argument('--py_tool', type=int, default=0, help='1: external Python interpreter tool (plain arm only): code between <tool_call> and </tool_call> runs in a sandboxed `python -I`; <tool_response>OUT</tool_response> force-fed (rl/library/pytool.py); forced tokens out of the loss')
+ap.add_argument('--py_max_calls', type=int, default=4); ap.add_argument('--py_timeout', type=float, default=2.0)
+ap.add_argument('--py_out_chars', type=int, default=200); ap.add_argument('--py_workers', type=int, default=16)
+ap.add_argument('--gsm_tests', default='', help="mixed task: after the mixed test also eval these GSM sets (e.g. 'test,hard': GSM8K test, GSM-Hard) in the mixed prompt format")
 ap.add_argument('--ifdir', default=os.environ.get('IFDIR', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ifeval', 'heldout')))
 a = ap.parse_args()
 if a.resume_every < 0: a.resume_every = 50 if a.updates >= 100 else (25 if a.updates >= 50 else 0)   # auto: resumable every 50 (25 for short runs)
@@ -556,6 +560,11 @@ if a.arm == 'LIB':
 else:
     eng = Engine(W, pre, tok, implant=imp, links=links, B_max=a.B_max, S_max=544, use_write=USE_WRITE)
 if TRAIN_IMPL: eng.Dp = eng_Dp
+if a.py_tool:
+    assert a.arm == 'LIB' and a.plain, '--py_tool needs --arm LIB --plain 1'
+    import pytool as PYT
+    eng.set_pytool(PYT.PyTool(tok, max_calls=a.py_max_calls, timeout=a.py_timeout, out_chars=a.py_out_chars, workers=a.py_workers))
+    print('py tool on: max_calls', a.py_max_calls, 'timeout', a.py_timeout, 'out_chars', a.py_out_chars, flush=True)
 HAS_EXTRA_LINKS = bool(links) and any(l is not WARM_FINAL for _, l in _all_links()) and (USE_WRITE or WARM_FINAL is not None)
 if INW is not None: (eng.set_mwire(INW) if a.arm == 'LIB' else eng.set_inwire(INW))
 if a.arm in ('CWinP', 'CWinO'):          # same derangement as arm R (seed 12345), applied only to some calls
@@ -798,6 +807,8 @@ def evaluate(items, mode='full', tag='dev'):
            f'{tag}_fmt': 100 * sum(s[1] for s in sc) / len(sc),
            f'{tag}_writes': sum(sum(w) for w in out['wflag']) / len(sc), f'{tag}_calls': sum(calls_of(w) for w in out['wflag']) / len(sc),
            f'{tag}_len': sum(map(len, out['tokens'])) / len(sc)}
+    if a.py_tool:                                     # python tool: calls per row, rows with a call, error rate
+        res.update(py_stats(out, items, tag))
     if MIXED:                                         # per task type: accuracy + per-tool routing
         for t_ in TYPES:
             ii = [i for i, r in enumerate(items) if r['type'] == t_]
@@ -860,6 +871,24 @@ def evaluate(items, mode='full', tag='dev'):
         res[f'{tag}_acc_vetoed'] = 100 * sum(pv) / max(1, len(pv)); res[f'{tag}_n_vetoed'] = len(pv)
         res[f'{tag}_acc_notvetoed'] = 100 * sum(pn) / max(1, len(pn)); res[f'{tag}_n_notvetoed'] = len(pn)
     return res
+
+
+def py_calls_of(toks, forced):
+    return sum(1 for t, f in zip(toks, forced) if f and t == 151665)
+
+
+def py_stats(out, items, tag):
+    """python tool: mean calls / row, fraction of rows with >= 1 call (overall and per task type), errors / call."""
+    nc = [py_calls_of(t, f) for t, f in zip(out['tokens'], out['forced'])]
+    r = {f'{tag}_py_calls': sum(nc) / max(1, len(nc)), f'{tag}_py_rows': sum(1 for x in nc if x) / max(1, len(nc)),
+         f'{tag}_py_forced_tok': sum(map(sum, out['forced'])) / max(1, len(nc))}
+    py = out['stats'].get('py', {})
+    r[f'{tag}_py_err'] = py.get('errors', 0) / max(1, py.get('calls', 0)); r[f'{tag}_py_s'] = py.get('seconds', 0.0)
+    ty = sorted({x.get('type', x.get('kind', '?')) for x in items})
+    if len(ty) > 1:
+        r[f'{tag}_py_rows_by_type'] = {t_: sum(1 for x, it in zip(nc, items) if x and it.get('type', it.get('kind')) == t_) /
+                                        max(1, sum(1 for it in items if it.get('type', it.get('kind')) == t_)) for t_ in ty}
+    return r
 
 
 def tool_stats(out, tag, kinds=None):
@@ -946,7 +975,7 @@ def lp_of_hidden(Wt, hn, tgt):
     return torch.cat([checkpoint(chunk_lp, hn[c:c + 4096], tgt[c:c + 4096], use_reentrant=False) for c in range(0, hn.shape[0], 4096)])
 
 
-def train_step(batch_q, batch_r, old_lp, adv, n_total_rows, batch_dec=None, batch_ifw=None):
+def train_step(batch_q, batch_r, old_lp, adv, n_total_rows, batch_dec=None, batch_ifw=None, batch_forced=None):
     t0 = time.time()
     W0 = Q.fuse(P32, torch.bfloat16)
     pkv = Q.prefix_kv_of(W0, eng.prefix_ids, eng.cos_t, eng.sin_t)
@@ -963,6 +992,8 @@ def train_step(batch_q, batch_r, old_lp, adv, n_total_rows, batch_dec=None, batc
         else: bins.append([[i], L])
     micro = [bn[0] for bn in bins]
     tot_tok = sum(len(r) for r in batch_r)
+    if batch_forced is not None:                      # python tool: forced (tool-response) tokens are not policy actions
+        tot_tok = sum(len(r) - sum(f) for r, f in zip(batch_r, batch_forced))
     norm = (n_total_rows * a.max_new) if a.loss == 'drgrpo' else tot_tok
     st = dict(loss=0.0, kl=0.0, clipfrac=0.0, ratio=0.0, ntok=tot_tok, n_micro=len(micro),
               pack_fill=sum(bn[1] for bn in bins) / (len(bins) * a.tok_budget))
@@ -1118,12 +1149,19 @@ def train_step(batch_q, batch_r, old_lp, adv, n_total_rows, batch_dec=None, batc
                 rlp = lp_of_hidden(W_ref, hr[sel], tgt)
             d = rlp - lp_tok; klt = torch.exp(d) - d - 1
             per = per + a.kl * klt; st['kl'] += float(klt.detach().sum()) / tot_tok
+        if batch_forced is not None:                  # forced tokens: no loss, no ratio (they still sit in the context)
+            pol = torch.cat([1 - torch.tensor(batch_forced[i], device=dev, dtype=torch.float32) for i in mb])
+            per = per * pol
+            st['n_forced'] = st.get('n_forced', 0) + int((pol == 0).sum())
+            st['forced_loss_abs'] = st.get('forced_loss_abs', 0.0) + float(per.detach()[pol == 0].abs().sum())   # == 0
+            with torch.no_grad(): ratio = torch.where(pol > 0, ratio, torch.ones_like(ratio))
         loss = per.sum() / norm + l1
         loss.backward()
         st['loss'] += float(loss.detach())
         _diag()
         with torch.no_grad():
             st['ratio'] += float(ratio.sum()) / tot_tok
+            if batch_forced is not None: st['ratio'] -= int((pol == 0).sum()) / tot_tok    # forced positions hold ratio 1
             st['clipfrac'] += float(((ratio - 1).abs() > a.clip).float().sum()) / tot_tok
     if not a.freeze_host:
         torch.autograd.backward([t for kv in pkv for t in kv], [t.grad if t.grad is not None else torch.zeros_like(t) for kv in leaves for t in kv])
@@ -1638,6 +1676,10 @@ for u in range(START_U + 1, a.updates + 1):
                writes=sum(sum(w) for w in out['wflag']) / len(R), calls=sum(calls_of(w) for w in out['wflag']) / len(R),
                roll_s=t_roll, roll_tok_s=out['stats']['tok_s'], gen_tokens=out['stats']['tokens'],
                mem_gb=torch.cuda.max_memory_allocated() / 1e9)
+    if a.py_tool:
+        rec.update(py_stats(out, batch, 'roll'))
+        jc = [j for j in range(len(R)) if py_calls_of(out['tokens'][j], out['forced'][j])]
+        rec['r_py_call'] = sum(R[j] for j in jc) / max(1, len(jc)); rec['r_py_nocall'] = (sum(R) - sum(R[j] for j in jc)) / max(1, len(R) - len(jc))
     if u == 1 and a.hf_check and a.arm == 'LIB' and not a.plain:
         try: log({'hf_check': hf_check(qids, out, a.G)})
         except Exception as ex_: print('hf_check failed', repr(ex_), flush=True); log({'hf_check_error': repr(ex_)})
@@ -1645,7 +1687,8 @@ for u in range(START_U + 1, a.updates + 1):
         st = train_step([qids[j // a.G] for j in idx], [out['tokens'][j] for j in idx], [out['logp'][j] for j in idx],
                         [float(advt.view(-1)[j]) for j in idx], len(R),
                         batch_dec=[out['dec'][j] for j in idx] if INW is not None else None,
-                        batch_ifw=[out['ifw'][j] for j in idx] if (IFT is not None and not a.plain) else None)
+                        batch_ifw=[out['ifw'][j] for j in idx] if (IFT is not None and not a.plain) else None,
+                        batch_forced=[out['forced'][j] for j in idx] if a.py_tool else None)
         rec.update(st)
         sync_weights()
     if MIXED:
@@ -1719,6 +1762,14 @@ if MIXED:                                # final: full TEST (999) with tools on 
         r = evaluate(TESTSET, mode='full', tag='test'); tres['orig_host_trained_tools'] = r
         print('TEST original host + trained implants/wiring', {k: v for k, v in r.items() if not isinstance(v, dict)}, flush=True)
         _swap_host(svh)
+    for name in [x for x in a.gsm_tests.split(',') if x]:    # GSM8K test / GSM-Hard in the mixed prompt format (gsm rows)
+        items = [dict(type='gsm', kind='gsm', sub='gsm', id=f'gsm_{name}_{r_["i"]}', q=r_['q'], gold=r_['gold'],
+                      user=r_['q'] + MT.FIN) for r_ in C.load_test(name)]
+        n0 = len(items); items = [r_ for r_ in items if len(QID(r_)) + a.max_new <= a.S_max]
+        r = evaluate(items, mode='full', tag='t')
+        tres[f'gsm_{name}'] = dict(acc=r['t_acc'], n=len(items), n_all=n0, per_item=r.get('t_per_item'), len=r.get('t_len'),
+                                   fmt=r.get('t_fmt'), hash=r.get('t_hash'), **{k[2:]: v for k, v in r.items() if k.startswith('t_py')})
+        print('TEST gsm', name, tres[f'gsm_{name}']['acc'], len(items), 'of', n0, flush=True)
     log({'mixed_test': tres}); json.dump(tres, open(f'{a.run_dir}/test_eval.json', 'w'), indent=1, default=str)
     log({'DONE_RUN': time.time() - t_start}); print('DONE', time.time() - t_start, flush=True); sys.exit(0)
 if a.arm == 'LIB':                       # leave-one-out: each tool detached (its output forced silent) on the final host

@@ -1,13 +1,16 @@
 """Latent CPU port (SPEC.md): SFT of host + read heads + write-back on generated, CPU-checked programs, then the offline
-gate check: per-head read accuracy (teacher-forced context) split by value category, and end-to-end greedy decoding
-with the port in the loop (reads -> vm_ref -> write).
+gate check: per-head read accuracy (teacher-forced context) split by value category, write decoding, and end-to-end
+greedy decoding with the port in the loop (reads -> vm_ref -> write), with the write on and off.
 
-Port: at a <cpu> token (<|box_start|>) the heads read layer-R states: from the <cpu> state the K slot programs
-(op + 2 operands), M data-word types and pointer queries; keys from every earlier position; LATENT values from the
-pointed position's state. The forced next token </cpu> (<|box_end|>) gets the result written at the input of layer L:
-a number as summed learned vectors (sign, length, digit per place), a position as a learned projection of that
-position's layer-L input, ERR as one vector. Trained: the host (full, as the paper's SFT) + heads + write.
-  python port_sft.py --out DIR [--steps 80 --R 16 --L 8 --latent_only 0 --train data/train --dev data/dev]"""
+Port: at a <tool_call> token the heads read layer-R states: from its state the K slot programs (op + 2 operands), M
+data-word types and pointer queries; keys from every earlier position; LATENT values from the pointed position's state.
+The engine forces </tool_call> next and writes the result at the input of layer L there: a number as summed learned
+vectors (sign, length, digit per place), a position as a learned projection of that position's layer-L input, ERR as
+one vector. Trained: the host (full, as the paper's SFT) + heads + write.
+  --resp 1 (variant b): the model then writes <tool_response>RESP</tool_response> itself (normal tokens, normal loss)
+  --resp 0 (variant a, latent-only write): no response span; straight to 'The answer is X.'
+A detached probe reads intermediate GSM results (never used by the programs) from the first call's state.
+  python port_sft.py --out DIR [--steps 80 --R 16 --L 8 --resp 1 --latent_only 0 --train data/train --dev data/dev]"""
 import os, sys, json, re, math, random, argparse, time, zlib
 import torch, torch.nn as nn, torch.nn.functional as F
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +21,7 @@ from transformers import AutoTokenizer, AutoModelForCausalLM
 
 SYS = ("You are a careful assistant. For math and reasoning questions, think step by step; your last sentence states the "
        "result as: The answer is X.")                         # = rl/library/mixed/mixed_task.SYS
-CPU_ID, END_ID = 151648, 151649                              # <|box_start|>, <|box_end|>
+CPU_ID, END_ID = 151657, 151658                              # <tool_call>, </tool_call> (forced)
 K, M, NOPS, NSRC = V.K, V.M, len(V.OPS), V.NSRC
 TYPES = ['NONE', 'COPY', 'LATENT', 'ENTITY']
 NI, ND = 9, 3                                                 # LATENT value head: integer / decimal digits
@@ -54,8 +57,16 @@ def value_of(t):
     return -v if s else v
 
 
-def encode(tok, it):
-    user = it['user']
+FIN = "\nThink step by step, then finish with a line of the form 'The answer is X.'"
+
+
+def spans_to_tok(offs, n0, rng_):
+    s, e = rng_
+    return [n0 + j for j, (a, b) in enumerate(offs) if a < e and b > s and b > a]
+
+
+def encode(tok, it, resp=1):
+    user = it['user'].replace(FIN, '')                      # = mixed_task.user_text: the RL prompts drop this line
     p = tok.apply_chat_template([{'role': 'system', 'content': SYS}, {'role': 'user', 'content': user}], tokenize=False,
                                 add_generation_prompt=True, enable_thinking=False)
     enc = tok(p, add_special_tokens=False, return_offsets_mapping=True)
@@ -66,8 +77,16 @@ def encode(tok, it):
         for c in range(s, e): ends[c] = i
 
     def tok_at(ch): return ends.get(o0 + ch)
-    ci = tok(it['comp_port'] + '<|im_end|>', add_special_tokens=False)['input_ids']
+    comp = it['comp_port'] if resp else it['comp_lat']
+    ce = tok(comp + '<|im_end|>', add_special_tokens=False, return_offsets_mapping=True)
+    ci, coffs = ce['input_ids'], ce['offset_mapping']
     ids = pi + ci
+    xx, j = [], 0                                                  # token positions of each RESP, and of the answer X
+    while resp and comp.find('<tool_response>', j) >= 0:
+        a0 = comp.find('<tool_response>', j) + len('<tool_response>'); b0 = comp.find('</tool_response>', a0)
+        xx.append(spans_to_tok(coffs, len(pi), (a0, b0))); j = b0
+    k0 = comp.rfind('The answer is ')
+    ans_pos = spans_to_tok(coffs, len(pi), (k0 + 14, len(comp.rstrip().rstrip('.')))) if k0 >= 0 else []
     cpos = [len(pi) + j for j, t in enumerate(ci) if t == CPU_ID]
     if len(cpos) != len(it['calls']): return None
     ent = {d['spans'][0][0]: tok_at(d['spans'][0][1] - 1) for c in it['calls'] for d in c['data'] if d['t'] == 'ENTITY'}
@@ -84,8 +103,12 @@ def encode(tok, it):
         if r is not None and r[1] >= 0:
             if ent.get(r[1]) is None: return None
             r = [r[0], ent[r[1]]]                                  # char offset -> token index
-        calls.append(dict(cpu=cp, slots=c['slots'], data=dw, res=r))
-    return dict(ids=ids, n_prompt=len(pi), calls=calls, item=it)
+        calls.append(dict(cpu=cp, slots=c['slots'], data=dw, res=r, resp=c.get('resp'),
+                          xx=xx[len(calls)] if len(xx) > len(calls) else []))
+    ent_txt = {tok_at(d['spans'][0][1] - 1): user[d['spans'][0][0]:d['spans'][0][1]]
+               for c in it['calls'] for d in c['data'] if d['t'] == 'ENTITY'}
+    probe = [p for p in it.get('probe') or [] if value_ok(p['v'])] if calls else []
+    return dict(ids=ids, n_prompt=len(pi), calls=calls, item=it, ans_pos=ans_pos, ent_txt=ent_txt, probe=probe)
 
 
 # ------------------------------------------------------------------ port module
@@ -101,6 +124,11 @@ class Port(nn.Module):
         s.w_int = nn.Parameter(torch.randn(18, 10, d) * 0.02); s.w_dec = nn.Parameter(torch.randn(6, 10, d) * 0.02)
         s.w_pos = nn.Linear(d, d, bias=False); nn.init.zeros_(s.w_pos.weight)
         s.gain = nn.Parameter(torch.tensor(1.0))
+        s.probe = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 1024), nn.GELU(), nn.Linear(1024, 2 + 10 * (NI + ND)))
+
+    def probe_value(s, h):
+        o = s.probe(h.detach())                                    # detached: a measurement, the host is not trained by it
+        return o[..., :2], o[..., 2:].reshape(*o.shape[:-1], NI + ND, 10)
 
     def heads(s, hc):
         """hc (n, d) <cpu> states -> op (n,K,NOPS), opnd (n,K,2,NSRC), typ (n,M,4), q (n,M,dk)"""
@@ -194,6 +222,10 @@ def head_losses(port, hR, ex, tf_stats=None):
                 sgn, dig = port.value(hR[d['valid'][0]].float())
                 tgt = torch.tensor(value_target(d['v']), device=hR.device)
                 loss = loss + F.cross_entropy(sgn[None], tgt[:1]) + F.cross_entropy(dig, tgt[1:]); n += 2
+    for p in ex['probe']:
+        sgn, dig = port.probe_value(hR[calls[0]['cpu']].float())
+        tgt = torch.tensor(value_target(p['v']), device=hR.device)
+        loss = loss + F.cross_entropy(sgn[None], tgt[:1]) + F.cross_entropy(dig, tgt[1:])
     return loss, n
 
 
@@ -255,6 +287,7 @@ def main():
     ap.add_argument('--lr', type=float, default=1e-5); ap.add_argument('--port_lr', type=float, default=1e-3)
     ap.add_argument('--R', type=int, default=16); ap.add_argument('--L', type=int, default=8)
     ap.add_argument('--lam', type=float, default=1.0); ap.add_argument('--latent_only', type=int, default=0)
+    ap.add_argument('--resp', type=int, default=1)
     ap.add_argument('--gen_n', type=int, default=10 ** 9); ap.add_argument('--max_new', type=int, default=320)
     ap.add_argument('--save_host', type=int, default=0); ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
@@ -264,7 +297,7 @@ def main():
     tr_items = load_items(a.train, a.latent_only); dv_items = load_items(a.dev, a.latent_only)
     ex, drop = [], 0
     for it in tr_items:
-        e = encode(tok, it)
+        e = encode(tok, it, a.resp)
         if e is None: drop += 1; continue
         ex.append(e)
     for l in open(a.union):                                      # the paper SFT's 100 no-call negatives, as sft_warm.py
@@ -272,11 +305,11 @@ def main():
         if r['team'] != 'nocall': continue
         q = r['prompt'].split('Q: ')[-1]; q = re.sub(r"\nA: Let's think step by step\.?\s*$", '', q).strip()
         comp = re.sub(r'So the answer is (.*?)\.?\s*$', r'The answer is \1.', r['completion'].strip())
-        e = encode(tok, dict(user=q, comp_port=comp, calls=[]))
+        e = encode(tok, dict(user=q, comp_port=comp, comp_lat=comp, calls=[]), a.resp)
         if e: ex.append(e)
     dev = []
     for it in dv_items:
-        e = encode(tok, it)
+        e = encode(tok, it, a.resp)
         if e is not None: dev.append(e)
     print(f'train {len(ex)} (dropped {drop}) dev {len(dev)}', flush=True)
     model = AutoModelForCausalLM.from_pretrained(a.host, dtype=torch.float32).cuda()
@@ -328,10 +361,23 @@ def evaluate(a, tok, model, port, hk, dev):
     for e in dev:
         if not e['calls']: continue
         hk.reset(); hk.writes = {c['cpu'] + 1: write_spec(c['res']) for c in e['calls']}
+        ids_t = torch.tensor([e['ids']]).cuda()
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            model(torch.tensor([e['ids']]).cuda())
+            am_w = model(ids_t).logits[0].argmax(-1).tolist()
         hR = hk.hR[0]
+        hk.reset()
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            am_n = model(ids_t).logits[0].argmax(-1).tolist()
         task = e['item']['task']
+
+        def tf_ok(am, pos): return bool(pos) and all(am[j - 1] == e['ids'][j] for j in pos)
+        for mode, am in (('write', am_w), ('nowrite', am_n)):     # write decoding with the gold result written
+            for c in e['calls']:
+                if c['xx']: acc(f'tf_resp_{mode}', tf_ok(am, c['xx'])); acc(f'tf_resp_{mode}/{task}', tf_ok(am, c['xx']))
+            acc(f'tf_ans_{mode}', tf_ok(am, e['ans_pos'])); acc(f'tf_ans_{mode}/{task}', tf_ok(am, e['ans_pos']))
+        for p in e['probe']:
+            sgn, dig = port.probe_value(hR[e['calls'][0]['cpu']].float())
+            acc(f'probe/{p["cat"]}', value_of([int(sgn.argmax())] + dig.argmax(-1).tolist()) == p['v'])
         st = V.State(); fin = None
         for c in e['calls']:
             slots, data, raw = read_call(port, hR, c['cpu'], e['ids'], tok, a.latent_only)
@@ -369,12 +415,17 @@ def evaluate(a, tok, model, port, hk, dev):
     gen_rows = []
     for mode in ('port', 'nowrite'):
         for e in dev[:a.gen_n]:
-            txt, ncall = generate(a, tok, model, port, hk, e, write=(mode == 'port'))
+            txt, ncall, rtxt = generate(a, tok, model, port, hk, e, write=(mode == 'port'))
             ok = correct(answer_of(txt), e['item']['gold'])
             task = e['item']['task']
+            got = re.findall(r'<tool_response>(.*?)</tool_response>', txt, re.S)
+            for j, r in enumerate(rtxt):                            # write decoding in the loop: RESP == what the CPU returned
+                if a.resp:
+                    m_ok = j < len(got) and got[j].strip() == r
+                    acc(f'resp_eq_cpu_{mode}', m_ok); acc(f'resp_eq_cpu_{mode}/{task}', m_ok)
             acc(f'e2e_{mode}', ok); acc(f'e2e_{mode}/{task}', ok); acc(f'e2e_{mode}/kind:{e["item"]["kind"]}', ok)
             acc(f'calls_{mode}', ncall > 0)
-            if mode == 'port': gen_rows.append(dict(id=e['item']['id'], task=task, gold=e['item']['gold'], ok=ok, ncall=ncall, text=txt[:400]))
+            if mode == 'port': gen_rows.append(dict(id=e['item']['id'], task=task, gold=e['item']['gold'], ok=ok, ncall=ncall, cpu=rtxt, text=txt[:600]))
     with open(os.path.join(a.out, 'gen_dev.jsonl'), 'w') as f:
         for r in gen_rows: f.write(json.dumps(r) + '\n')
     summ = {k: [round(100 * v[0] / max(1, v[1]), 1), v[1]] for k, v in sorted(S.items())}
@@ -390,7 +441,7 @@ def _same_entity(e, fin, g, tok):
 def generate(a, tok, model, port, hk, e, write=True):
     ids = list(e['ids'][:e['n_prompt']])
     hk.reset(inc=True)
-    st = V.State(); ncall = 0
+    st = V.State(); ncall = 0; rtxt = []
     with torch.autocast('cuda', dtype=torch.bfloat16):
         out = model(torch.tensor([ids]).cuda(), use_cache=True)
     pkv = out.past_key_values; logits = out.logits[0, -1]
@@ -407,13 +458,15 @@ def generate(a, tok, model, port, hk, e, write=True):
             cp = len(ids) - 1
             slots, data, raw = read_call(port, hk.hRcache, cp, ids, tok, a.latent_only)
             res = V.run_call(st, slots, data); ncall += 1
+            rtxt.append('ERR' if res == V.ERR else V.fmt((res[0], -1)) if res[1] < 0 else
+                        e['ent_txt'].get(res[1], tok.decode([ids[res[1]]]).strip()))
             if write: hk.writes = {cp + 1: write_spec(None if res == V.ERR else res)}
             ids.append(END_ID); gen.append(END_ID)
             with torch.autocast('cuda', dtype=torch.bfloat16):
                 out = model(torch.tensor([[END_ID]]).cuda(), past_key_values=pkv, use_cache=True)
             pkv = out.past_key_values; logits = out.logits[0, -1]
     hk.reset()
-    return tok.decode(gen, skip_special_tokens=False).replace('<|box_start|><|box_end|>', '[CPU]'), ncall
+    return tok.decode(gen, skip_special_tokens=False), ncall, rtxt
 
 
 if __name__ == '__main__':

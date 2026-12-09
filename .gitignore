@@ -104,3 +104,4 @@ loopcpu/out_*/
 # seeds3 frozen code tree (checks/seeds3/rebuild_code.sh), a build artifact
 checks/seeds3/code/
 checks/seeds3/code_cpu/
+checks/seeds3/code_py/

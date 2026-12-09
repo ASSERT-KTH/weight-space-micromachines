@@ -34,13 +34,14 @@
   "None": 28
  },
  "object_counting": {
-  "None": 25,
-  "wrong": 3
+  "wrong": 3,
+  "None": 25
  },
  "gsm": {
-  "wrong": 13,
-  "noann": 3,
+  "wrong": 12,
   "None": 200,
-  "ambig": 41
+  "noann": 4,
+  "ambig": 36,
+  "internal": 56
  }
 }

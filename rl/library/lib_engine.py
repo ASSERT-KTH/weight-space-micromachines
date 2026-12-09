@@ -223,6 +223,7 @@ class LibEngine(Engine):
         self.if_lat = torch.zeros(self.B_max + 1, device=dev, dtype=torch.bool)
         self.if_ans = torch.zeros(self.B_max + 1, device=dev, dtype=torch.bool)
         self.if_prefix_state = None
+        self.pytool = None                                                  # external Python tool (set_pytool); None = off
         # tool/calc features see [256 x <|endoftext|>] + prefix (a short chat prefix is shorter than a tool's K+W window;
         # decode priming and teacher forcing use the same padded stream, so they agree)
         self.tool_prefix = torch.cat([torch.full((512,), self.eos, device=self.dev, dtype=torch.long), self.prefix_ids])
@@ -238,6 +239,18 @@ class LibEngine(Engine):
         self.iw_prev = torch.zeros(Bp, self.NT, device=dev, dtype=torch.bool)
         self.iw_sup = torch.zeros(Bp, self.NT, device=dev, dtype=torch.bool)
         self.graphs = {}; self._outshape = None
+
+    def set_pytool(self, pt):
+        """pt: pytool.PyTool. Rows that emit </tool_call> pause (no advance) until the host has run the code; then the
+        tokens of <tool_response>OUT</tool_response> are force-fed from a per-row queue inside the graph step (logp 0,
+        out_forced = 1), and sampling resumes. Plain host only (implant state would advance on paused steps)."""
+        assert not self.imp_on, 'py tool: plain arm only (imp_on False)'
+        self.pytool = pt; dev = self.dev; Bp = self.B_max + 1
+        self.fq = torch.zeros(Bp, pt.qmax, device=dev, dtype=torch.long)       # forced-token queue per live row
+        self.fq_len = torch.zeros(Bp, device=dev, dtype=torch.long); self.fq_pos = torch.zeros_like(self.fq_len)
+        self.ncall = torch.zeros_like(self.fq_len)
+        self.paused = torch.zeros(Bp, device=dev, dtype=torch.bool)
+        self.graphs = {}; self._outshape = None; self.pool = None
 
     # ------------------------------------------------------------ in-wire for all tools at once
     def _mw_decide(self, nz, B, hn):
@@ -386,6 +399,7 @@ class LibEngine(Engine):
         self._book_lib(B, tok, nxt, lp, wf, dec)
 
     def _book_lib(self, B, tok, nxt, lp, wf, dec):
+        if self.pytool is not None: return self._book_py(B, tok, nxt, lp, wf, dec)
         slot = self.slot[:B]; done = self.done[:B]
         nxt = torch.where(done, torch.full_like(nxt, self.eos), nxt)
         live = ~done
@@ -407,8 +421,57 @@ class LibEngine(Engine):
         self.slot[:B] = torch.clamp(slot + 1, max=self.S_max - 1)
         self.tokb[:B] = nxt
 
+    def _book_py(self, B, tok, nxt, lp, wf, dec):
+        """_book_lib + the Python tool: forced tokens from the row's queue override the sample (logp 0, flagged in
+        out_forced); paused rows (waiting for the host to run their code) do not advance (same token re-fed at the same
+        slot: its KV entry is rewritten with the same value); a sampled </tool_call> pauses the row (<= max_calls)."""
+        slot = self.slot[:B]; done = self.done[:B]; paused = self.paused[:B]
+        fpos, flen = self.fq_pos[:B], self.fq_len[:B]
+        forcing = (fpos < flen) & ~done & ~paused
+        fval = self.fq[:B].gather(1, fpos.clamp(max=self.fq.shape[1] - 1)[:, None])[:, 0]
+        nxt = torch.where(forcing, fval, nxt)
+        lp = torch.where(forcing, torch.zeros_like(lp), lp)
+        nxt = torch.where(done, torch.full_like(nxt, self.eos), nxt)
+        live = ~done & ~paused
+        r, gl = self.rowid[:B], self.glen[:B]
+        self.out_tok[r, gl + 1] = torch.where(live, nxt, self.out_tok[r, gl + 1])
+        self.out_lp[r, gl + 1] = torch.where(live, lp, self.out_lp[r, gl + 1])
+        self.out_forced[r, gl + 1] = torch.where(live, forcing.to(torch.int8), self.out_forced[r, gl + 1])
+        if wf is not None:
+            self.out_wt[r, gl + 1] = torch.where(live[:, None], wf.to(torch.int8), self.out_wt[r, gl + 1])
+            self.out_w[r, gl + 1] = torch.where(live, wf[:, 0].to(torch.int8), self.out_w[r, gl + 1])
+            self.out_dec3[r, gl + 1] = torch.where(live[:, None], dec, self.out_dec3[r, gl + 1])
+        if getattr(self, 'chat_stop', False):
+            stop = (nxt == self.eos) | (nxt == 151645) | (gl + 2 >= self.maxnew)
+        else:
+            stop = (nxt == self.eos) | self.has_nn[nxt] | (self.ends_nl[tok] & self.starts_nl[nxt]) | (gl + 2 >= self.maxnew)
+        newp = live & ~stop & ~forcing & (nxt == 151658) & (self.ncall[:B] < self.pytool.max_calls)
+        self.fq_pos[:B] += forcing.long()
+        self.ncall[:B] += newp.long()
+        self.paused[:B] = paused | newp
+        self.glen[:B] += live.long()
+        self.done[:B] |= stop & live
+        self.slot[:B] = torch.where(live, torch.clamp(slot + 1, max=self.S_max - 1), slot)
+        self.tokb[:B] = torch.where(live, nxt, self.tokb[:B])
+
+    @torch.no_grad()
+    def _py_service(self, live_n):
+        """host side, at a sync point: run the code of every paused row (in parallel), queue its forced tokens, unpause."""
+        pz = torch.nonzero(self.paused[:live_n])[:, 0]
+        if pz.numel() == 0: return
+        rows = pz.tolist(); rid = self.rowid[pz].tolist(); gl = self.glen[pz].tolist()
+        ot = self.out_tok
+        toks = [ot[r_, :g_ + 1].tolist() for r_, g_ in zip(rid, gl)]
+        res = self.pytool.run_many(toks)
+        for row, (ids, _) in zip(rows, res):
+            if ids:
+                self.fq[row, :len(ids)] = torch.tensor(ids, device=self.dev)
+                self.fq_len[row] = len(ids); self.fq_pos[row] = 0
+        self.paused[pz] = False
+
     def _mut(self):
         m = [self.tokb, self.slot, self.glen, self.done, self.out_tok, self.out_lp, self.out_w, self.out_wt, self.out_dec3]
+        if self.pytool is not None: m += [self.out_forced, self.fq_pos, self.ncall, self.paused]
         if self.imp_on:
             m += list(self.imp.state_tensors()) if hasattr(self.imp, 'state_tensors') else \
                 [self.imp.sym_h, self.imp.S_h, self.imp.key_h] + ([self.imp.fst] if hasattr(self.imp, 'fst') else [])   # calc_tag filter state
@@ -427,6 +490,8 @@ class LibEngine(Engine):
             self.out_dec3 = torch.zeros(*need, self.NT, device=self.dev, dtype=torch.int8)
             if self.iftool is not None:
                 self.out_ifw = torch.zeros(*need, Q.D, device=self.dev)
+            if self.pytool is not None:
+                self.out_forced = torch.zeros(*need, device=self.dev, dtype=torch.int8)
             self.graphs = {}; self.pool = None          # graphs dropped -> their private pool is gone too
 
     # ------------------------------------------------------------ prefill
@@ -557,16 +622,19 @@ class LibEngine(Engine):
         self._alloc_out(max_new)
         ppc = max(1, self.B_max // G)
         res = dict(tokens=[], logp=[], wflag=[], dec=[], wt=[], ifw=[], if_lat=[], if_lat_prompt=[], if_ans=[])
+        if self.pytool is not None: res['forced'] = []; py0 = dict(self.pytool.stats)
         torch.cuda.synchronize(); import time; t0 = time.time(); steps = 0
         for p0 in range(0, len(qids), ppc):
             qs = qids[p0:p0 + ppc]; n = len(qs) * G
             steps += self._wave(qs, G, T, max_new, greedy)
             ot, ol, ow, gl = self.out_tok[:n].cpu(), self.out_lp[:n].cpu(), self.out_w[:n].cpu(), self._glen_final.cpu()
             od, owt = self.out_dec3[:n].cpu(), self.out_wt[:n].cpu()
+            if self.pytool is not None: ofc = self.out_forced[:n].cpu()
             for j in range(n):
                 L = int(gl[j]) + 1
                 res['tokens'].append(ot[j, :L].tolist()); res['logp'].append(ol[j, :L].tolist()); res['wflag'].append(ow[j, :L].tolist())
                 res['dec'].append(od[j, :L].clone()); res['wt'].append(owt[j, :L].clone())
+                if self.pytool is not None: res['forced'].append(ofc[j, :L].tolist())
                 if self.iftool is not None and self.imp_on:
                     w_ = self.out_ifw[j, :L]
                     nzp = (w_.abs().sum(-1) > 0).nonzero()[:, 0]
@@ -576,6 +644,9 @@ class LibEngine(Engine):
         torch.cuda.synchronize(); dt = time.time() - t0
         ntok = sum(map(len, res['tokens']))
         self.stats = dict(seconds=dt, tokens=ntok, tok_s=ntok / dt, decode_steps=steps, rows=len(res['tokens']))
+        if self.pytool is not None:
+            self.stats['py'] = {k: self.pytool.stats[k] - py0[k] for k in py0}
+            self.stats['forced_tokens'] = sum(map(sum, res['forced']))
         res['stats'] = self.stats
         return res
 
@@ -584,6 +655,10 @@ class LibEngine(Engine):
         for t in (self.out_lp, self.out_w, self.out_wt, self.out_dec3): t.zero_()
         self.out_tok.fill_(self.eos)
         if self.iftool is not None: self.out_ifw.zero_()
+        if self.pytool is not None:
+            self.out_forced.zero_()
+            for t in (self.fq_len, self.fq_pos, self.ncall): t.zero_()
+            self.paused.zero_()
         rows = [torch.arange(p * G, (p + 1) * G, device=dev) for p in range(len(qs))]
         logits, lens, e_last = self._prefill(qs, rows)
         self.temp.fill_(T); self.greedy.fill_(greedy); self.maxnew.fill_(max_new)
@@ -602,6 +677,10 @@ class LibEngine(Engine):
         self.done[:n] = (first == self.eos) | ((first == 151645) if getattr(self, 'chat_stop', False) else self.has_nn[first]) | (max_new <= 1)
         self.tokb[n:Bb] = self.eos; self.slot[n:Bb] = 0; self.glen[n:Bb] = 0; self.rowid[n:Bb] = DUMMY; self.done[n:Bb] = True
         maxlen = int(lens.max()); live_n = n; step = 0
+        step_cap = max_new
+        if self.pytool is not None:              # paused rows idle up to sync_every steps per call
+            self.paused[:n] = (first == 151658) & ~self.done[:n]; self.ncall[:n] = self.paused[:n].long()
+            step_cap = max_new + (self.pytool.max_calls + 1) * self.sync_every
         glen_final = torch.zeros(n + 1, dtype=torch.long, device=dev)
         lat_final = torch.zeros(n + 1, dtype=torch.bool, device=dev); ans_final = torch.zeros_like(lat_final)
         latp_final = torch.zeros_like(lat_final)
@@ -611,9 +690,10 @@ class LibEngine(Engine):
             g = self._graph(Bb, self.S_max)
             for _ in range(self.sync_every): g.replay()
             step += self.sync_every
+            if self.pytool is not None: self._py_service(live_n)
             d = self.done[:live_n]
             n_live = int((~d).sum())
-            if n_live == 0 or step >= max_new: break
+            if n_live == 0 or step >= step_cap: break
             nb = next(b for b in B_BUCKETS if b >= n_live)
             if nb < Bb:
                 idx = torch.nonzero(~d)[:, 0]; fin = torch.nonzero(d)[:, 0]
@@ -626,6 +706,9 @@ class LibEngine(Engine):
                     self.Vc[i][:n_live, :, :su] = self.Vc[i][idx, :, :su]
                 for t in (self.tokb, self.slot, self.glen, self.rowid, self.done):
                     t[:n_live] = t[idx].clone()
+                if self.pytool is not None:
+                    for t in (self.fq, self.fq_len, self.fq_pos, self.ncall, self.paused):
+                        t[:n_live] = t[idx].clone()
                 if self.imp_on:
                     self.imp.gather(idx, n_live)
                     for tl in self.tools: tl.gather(idx, n_live)

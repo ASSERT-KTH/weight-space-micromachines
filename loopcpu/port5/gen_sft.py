@@ -7,9 +7,12 @@ same program is rendered as plain Python for the Python-tool arm and run with CP
 Item: {id, kind, task, user, gold, comp_port, comp_py, calls, py, py_out, ok}
   calls[c] = {slots: [[op, a, b]] * K, data: [{t, spans, cpu, v, cat}] * <= M, res}
      t: COPY / LATENT / ENTITY ; spans: char spans [s, e) in `user` that are valid pointer targets (all equivalent);
-     cpu: the pointer target is this call's own <cpu> token (an internal value); cat: literal / word / internal /
-     computed / entity ; v: value * 10^6 (ENTITY: 0, the engine keys it)
-  comp_port: the completion with '<|box_start|><|box_end|>' per call; comp_py: with a <tool_call> python block.
+     cpu: (unused now) a read of the trigger's own state; cat: literal / word / entity ; v: value * 10^6 (ENTITY: 0)
+     data words are in text order; resp: the call's result as text (an entity's name).
+  probe (GSM): [{v, cat: computed | computed_deep}] intermediate results, a read-only probe at the first call; the
+     programs never read them (they compute everything from literal / word values in the text).
+  comp_port (variant b): per call '<tool_call></tool_call><tool_response>RESP</tool_response>', then the answer line;
+  comp_lat (variant a): only '<tool_call></tool_call>' per call; comp_py: a <tool_call> python block.
 Families not expressible with the generic ops (order3/5/7) get their generator's CoT text and no call.
 Usage: python3 gen_sft.py OUTDIR   (pure Python; needs the repo's data/ and bbh_generic/)"""
 import os, sys, re, json, random, ast, subprocess, zlib
@@ -20,7 +23,7 @@ sys.path.insert(0, HERE)
 import vm_ref as V
 G = os.path.join(REPO, 'bbh_generic')
 for p in ('teamA', 'teamB', 'teamC'): sys.path.insert(0, os.path.join(G, p))
-CPU = '<|box_start|><|box_end|>'
+CPU = '<tool_call></tool_call>'                              # the port's trigger: the engine forces </tool_call>
 FIN = "Think step by step, then finish with a line of the form 'The answer is X.'"
 K, M = V.K, V.M
 OP = V.OP
@@ -98,6 +101,11 @@ class Prog:
                 sl.append([OP['OUT'], src(o), C(0)])
                 if o[0] == 'S': rmap[o[1]] = ci
             if len(sl) > K or len(dlist) > M: return None
+            # data words in text order (the pointer of word m is the m-th number in the text, not the m-th operand)
+            order = sorted(range(len(dlist)), key=lambda j: (dlist[j]['cpu'], dlist[j]['spans'][0][0] if dlist[j]['spans'] else 0))
+            inv = {old: new for new, old in enumerate(order)}
+            dlist = [dlist[j] for j in order]
+            sl = [[op, inv[a] if a < 8 else a, inv[b] if b < 8 else b] for op, a, b in sl]
             sl += [[0, C(0), C(0)]] * (K - len(sl))
             out.append(dict(slots=sl, data=dlist))
         return out
@@ -168,7 +176,7 @@ ANN = re.compile(r'<<([^<>=]+)=([^<>]+)>>')
 PYOP = {'ADD': '+', 'SUB': '-', 'MUL': '*', 'DIV': '/', 'MOD': '%'}
 
 
-def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
+def gsm_item(q, sol, gold, rng, p_computed=0.0, scaled=None):
     """q: question; sol: GSM8K solution with annotations (of the ORIGINAL problem); scaled: (old, new) if q is the
     scaled copy (values of the original solution are re-executed on the new number by the program itself)."""
     anns = ANN.findall(sol)
@@ -192,7 +200,7 @@ def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
             if v in lit: cats.append('literal'); return P.data('COPY', lit[v], v=v if not scaled or v != sc(scaled[0]) else sc(scaled[1]), cat='literal')
             if v in wds: cats.append('word'); return P.data('LATENT', wds[v], v=v, cat='word')
             if v % V.SCALE == 0 and v // V.SCALE in V.CONSTS: cats.append('const'); return ('C', v // V.SCALE)
-            cats.append('internal'); return P.data('LATENT', (), cpu=True, v=v, cat='internal')
+            raise ValueError('internal')                  # programs read text-anchored values only (no world constants)
         if isinstance(node, ast.BinOp):
             nm = {ast.Add: 'ADD', ast.Sub: 'SUB', ast.Mult: 'MUL', ast.Div: 'DIV', ast.Mod: 'MOD'}.get(type(node.op))
             if nm is None: raise ValueError('op')
@@ -202,6 +210,7 @@ def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
             return P.op('SUB', ('C', 0), operand(node.operand))
         raise ValueError('node')
     final = None
+    probe = []                                        # every intermediate result: a read-only probe at the first call
     for j, (e, r) in enumerate(anns):
         e2 = e.replace(',', '').replace('x', '*').replace('×', '*').replace('÷', '/').replace('$', '').strip()
         e2 = re.sub(r'(\d+(?:\.\d+)?)%', r'(\1/100)', e2)
@@ -213,6 +222,9 @@ def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
         if rv is None: return None, 'res'
         simple = (isinstance(node, ast.BinOp) and all(isinstance(x, ast.Constant) for x in (node.left, node.right))
                   and type(node.op) in (ast.Add, ast.Sub, ast.Mult))
+        if j < len(anns) - 1 and not scaled:
+            one = simple and all(not isinstance(x.value, str) and sc(x.value) not in res for x in (node.left, node.right))
+            probe.append(dict(v=rv, cat='computed' if one else 'computed_deep'))
         if (j < len(anns) - 1 and simple and 0 <= rv < 1000 * V.SCALE and rv % V.SCALE == 0 and not scaled
                 and rng.random() < p_computed and all(sc(x.value) not in res for x in (node.left, node.right))):
             res[rv] = P.data('LATENT', (), cpu=True, v=rv, cat='computed'); cats.append('computed'); final = res[rv]
@@ -220,7 +232,7 @@ def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
         try:
             n0 = len(P.slots); s = operand(node)
         except (ValueError, ZeroDivisionError) as ex:
-            return None, 'ambig' if str(ex) == 'ambig' else 'operand'
+            return None, str(ex) if str(ex) in ('ambig', 'internal') else 'operand'
         if s[0] != 'S': s = P.op('ADD', s, ('C', 0))   # an annotation that is a bare number
         res[rv] = s; final = s
     if final is None or final[0] != 'S':
@@ -245,7 +257,7 @@ def gsm_item(q, sol, gold, rng, p_computed=0.3, scaled=None):
         nm = V.OPS[op]
         pylines.append(f'{names[i]} = {pysrc(a)} {PYOP[nm]} {pysrc(b)}')
     pylines.append(f'print({names[final[1]]})')
-    return dict(calls=calls, py='\n'.join(pylines), cats=cats, ans=V.fmt(w)), None
+    return dict(calls=calls, py='\n'.join(pylines), cats=cats, ans=V.fmt(w), probe=probe), None
 
 
 # ------------------------------------------------------------------ BBH families
@@ -468,7 +480,15 @@ def item_track(x):
 def finish(it, user, body):
     """completions for both arms"""
     if body is None: return None
-    it['comp_port'] = CPU * len(it['calls']) + ans_line(it['ans'])
+    for c in it['calls']:                                         # what the CPU returned, as text (variant b writes it)
+        r = c['res']
+        if r is None: c['resp'] = 'ERR'
+        elif r[1] >= 0:
+            sp = [d['spans'][0] for d in c['data'] + [d for cc in it['calls'] for d in cc['data']] if d['t'] == 'ENTITY' and d['spans'][0][0] == r[1]]
+            c['resp'] = user[sp[0][0]:sp[0][1]]
+        else: c['resp'] = V.fmt((r[0], -1))
+    it['comp_lat'] = CPU * len(it['calls']) + '\n' + ans_line(it['ans'])
+    it['comp_port'] = ''.join(f"{CPU}<tool_response>{c['resp']}</tool_response>" for c in it['calls']) + '\n' + ans_line(it['ans'])
     out = run_py(it['py'])
     it['py_out'] = out
     it['comp_py'] = pyblock(it['py'], out if out is not None else '') + '\n' + ans_line(it['ans'])
@@ -499,7 +519,7 @@ def bbh_items(seed, n_per):
         for _ in range(n_per):                                        # not covered: generator CoT, no call
             x = gen_order.make(r, nn, 'test', 'bbh')
             comp = re.sub(r'So the answer is (.*?)\.?\s*$', r'The answer is \1.', x['cot'].strip())
-            out.append(dict(task=f'order{nn}', user=x['input'], gold=x['target'], calls=[], comp_port=comp, comp_py=comp,
+            out.append(dict(task=f'order{nn}', user=x['input'], gold=x['target'], calls=[], comp_port=comp, comp_lat=comp, comp_py=comp,
                             py=None, py_out=None, ans=x['target'], nocall=True))
             stats.setdefault(f'order{nn}', []).append('text')
     old = gens.SEEDS['test']; gens.SEEDS['test'] = 1000 + seed

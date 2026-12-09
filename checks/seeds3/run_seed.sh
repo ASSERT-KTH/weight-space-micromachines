@@ -12,6 +12,12 @@
 #   m3_sK      (e) plain RL from the tagged SFT host (m3), 150 u
 #   m1mCPU_sK  m1m with calc_s4 and the 8 BBH tools run as programs on one universal CPU (--cpu_tools 1; loopcpu/README.md);
 #              needs a code tree that also holds loopcpu/ and the CPU-aware rl/library (S3_CODE=checks/seeds3/code_cpu)
+#   pyT_sK     external-Python-interpreter baseline: plain RL (no implants) where the model writes a Python program between
+#              <tool_call> and </tool_call>, a sandboxed CPython runs it and <tool_response>OUT</tool_response> is force-fed
+#              (forced tokens out of the loss; --py_tool 1, rl/library/pytool.py), from the SFT host sft_host_py (sft_warm.py on
+#              loopcpu/port5 items, field comp_py, tool responses masked, + the union's 100 no-call rows); 150 u; test 400 +
+#              GSM8K test + GSM-Hard (mixed prompt format, tool on). Code tree S3_CODE default checks/seeds3/code_py
+#              (rebuild_code_py.sh: needs loopcpu/port5/data/train/items.jsonl)
 #   W3d_sK     (f) wiring arm W3d: links initialised from the SFT-distilled W3e links, 300 u, dev 800 every 25; then a
 #              separate test call (GSM8K test + GSM-Hard, links on / host only) into $WSM_DATA/runs/TEST_W3d_sK
 # All 64 prompts x G8, lr 1e-6, Dr.GRPO, no KL, T 1.0. The original runs were cluster-queue jobs with a 3.5 h (m4 / m2) or
@@ -24,12 +30,13 @@
 # Outputs: $WSM_DATA/runs/NAME/{steps.jsonl,test_eval.json,config.json,...} (WSM_DATA default <release>/runs/seeds3);
 # reduce them into res/ with: python3 checks/seeds3/reduce_run.py $WSM_DATA/runs/NAME NAME
 NAME=$1
-[ -n "$NAME" ] || { echo "usage: $0 m4_sK|m2_sK|LIB_sK|LIBscr_sK|m1m_sK|m1mCPU_sK|aNL_sK|m3_sK|W3d_sK"; exit 64; }
+[ -n "$NAME" ] || { echo "usage: $0 m4_sK|m2_sK|LIB_sK|LIBscr_sK|m1m_sK|m1mCPU_sK|aNL_sK|m3_sK|pyT_sK|W3d_sK"; exit 64; }
 HERE=$(cd "$(dirname "$0")" && pwd); REL=$(cd $HERE/../.. && pwd)
 B=${WSM_DATA:-$REL/runs/seeds3}; RUN=$B/runs/$NAME; mkdir -p $B/runs $B/hosts $B/logs $B/resume $RUN
 exec 9> $B/.prep.lock; flock 9      # runs started in parallel build the shared code tree / data / hosts / libs one at a time
-CODE=${S3_CODE:-$HERE/code}
-[ -d $CODE ] || bash $HERE/rebuild_code.sh $CODE || exit 2
+CODE=${S3_CODE:-$HERE/code}; REB=rebuild_code.sh
+case $NAME in pyT_s*) CODE=${S3_CODE:-$HERE/code_py}; REB=rebuild_code_py.sh;; esac
+[ -d $CODE ] || bash $HERE/$REB $CODE || exit 2
 LOGF=$B/logs/$NAME.out
 say() { echo "$(date -u +%FT%TZ) [$NAME] $*" | tee -a $LOGF; }
 source $CODE/rl/gsm_grpo/env_local.sh
@@ -51,6 +58,7 @@ prep_host() {     # prep_host sft_host|sft_host_noisy|sft_host_nl: the SFT warm-
   [ -f $B/hosts/$hn/sft_config.json ] && return 0
   say "building $hn"; rm -rf $B/hosts/$hn.tmp
   local UN=""; [ $hn = sft_host_noisy ] && UN="--noisy 0.3"
+  [ $hn = sft_host_py ] && UN="--items $CODE/loopcpu/port5/data/train/items.jsonl --field comp_py --mask_tool_response 1 --no_union_calls 1 --n_gsm 0"
   if [ $hn = sft_host_nl ]; then   # the 432 tagged union rows with every tool call rewritten as a worked solution (CPU, seconds)
     local NLU=$CODE/rl/library/mixed/union_nl.jsonl
     echo "bb894058308fed93f45f5ba1655d99eba3ebea7295a21357dd45c261d512baa6  $NLU" | sha256sum -c --quiet 2>/dev/null || \
@@ -87,6 +95,7 @@ case $NAME in
   m1mCPU_s*) prep_host sft_host;       prep_pylib; ARGS="$MIX --host $B/hosts/sft_host --plain 0 --cw_mask 1 --cpu_tools 1 --seed $S";;
   aNL_s*)    prep_host sft_host_nl;    prep_pylib; ARGS="$MIX --host $B/hosts/sft_host_nl --plain 1 --seed $S";;
   m3_s*)     prep_host sft_host;       prep_pylib; ARGS="$MIX --host $B/hosts/sft_host --plain 1 --seed $S";;
+  pyT_s*)    prep_host sft_host_py;    prep_pylib; ARGS="$MIX --host $B/hosts/sft_host_py --plain 1 --py_tool 1 --gsm_tests test,hard --seed $S";;
   W3d_s*)    KIND=w; ARGS="--arm W3d --init_links runs/sft3_W3e_lr1e-2/links_final.pt --updates 300 --dev_every 25 --dev_extra 64 \
  --dev_n 800 --B_max 128 --tok_budget 4096 --ckpt_every 300 --eval_all 1 --resume_every 25 --seed $S";;
   *) say "unknown run $NAME"; exit 64;;

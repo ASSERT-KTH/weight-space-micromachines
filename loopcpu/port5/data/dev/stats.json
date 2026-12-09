@@ -21,8 +21,8 @@
   "None": 25
  },
  "navigate": {
-  "None": 22,
-  "align": 3
+  "align": 3,
+  "None": 22
  },
  "lies": {
   "None": 25
@@ -34,20 +34,22 @@
   "None": 25
  },
  "object_counting": {
-  "none": 1,
   "wrong": 1,
-  "None": 23
+  "None": 23,
+  "none": 1
  },
  "gsm": {
-  "noann": 4,
-  "wrong": 12,
-  "ambig": 19,
-  "None": 150
+  "wrong": 13,
+  "internal": 33,
+  "ambig": 21,
+  "None": 150,
+  "noann": 5
  },
  "gsm_scaled": {
-  "wrong": 10,
-  "operand": 1,
-  "ambig": 18,
-  "None": 150
+  "wrong": 13,
+  "internal": 28,
+  "ambig": 20,
+  "None": 150,
+  "operand": 1
  }
 }

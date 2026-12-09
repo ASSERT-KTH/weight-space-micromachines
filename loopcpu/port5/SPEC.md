@@ -1,9 +1,12 @@
-# Step 5: the latent CPU port — normative spec (v1, 2026-12-09)
+# Step 5: the latent CPU port — normative spec (v2, 2026-12-09)
 
-The model emits one token `<cpu>` (= Qwen3's reserved `<|box_start|>`, id 151648). On that decode step learned read heads
+The model emits `<tool_call>` (id 151657; v1 used the reserved `<|box_start|>`). On that decode step learned read heads
 on the host's layer-R hidden states choose a **slot program** (K instructions) and **data words** (M), all in parallel;
 the frozen CPU runs one fixed interpreter (`loopcpu/progs/slotvm.py`, the same for every task) on them; the result is
-written back into the residual stream at layer L of the next position (no tokens). Several calls per answer; the CPU's
+written back into the residual stream at layer L of the next position, a `</tool_call>` (id 151658) the engine forces.
+Two write-back variants share this pipeline: (b) the model then writes `<tool_response>RESP</tool_response>` itself
+(ordinary generated tokens, ordinary SFT loss; RESP is the result as text, an entity's name for a position), then
+continues; (a) latent-only: no response span, the result exists only as the residual write. Several calls per answer; the CPU's
 memory and the earlier calls' results persist within one answer. The plain-Python reference of the semantics is
 `loopcpu/port5/vm_ref.py`; the CPU program must equal it.
 
@@ -23,7 +26,10 @@ Overflow (|v| >= 10^18) -> ERR.
 | COPY | the number written in the text ending at the end of the pointer token: regex `(\d{1,3}(,\d{3})+\|\d+)?(\.\d+)?$` (commas ignored); no sign (programs negate with SUB) | pointer |
 | LATENT | read by digit heads at the pointer: sign, 9 integer digits, 3 decimals | pointer |
 | ENTITY | crc32 of the pointer token's text (leading space removed, lowercased) mod 10^9 | pointer |
-COPY is only allowed when the pointer is the last token of a digit run (else ERR). Latent-only ablation: COPY is
+COPY is only allowed when the pointer is the last token of a digit run (else ERR). The data words of a call are
+ordered by text position (D0 is the earliest number in the text that the call reads). SFT programs read only values
+anchored in the text (literal digits or number words); values the model would have to compute or know (intermediate
+results, world constants) are never read; intermediate results are measured with a detached probe instead. Latent-only ablation: COPY is
 disabled and every number is LATENT.
 
 ## Operand sources (44)
@@ -61,7 +67,7 @@ word; no OUT -> 0 (a memory-only call). Any ERR result stops the call with resul
 ## Write-back
 A result with pos >= 0 is written as a *position* (learned projection of that position's layer-L state); otherwise as
 a *number* (learned vectors for sign, integer length, digit at each place, number of decimals); ERR as one learned
-vector. Added to the residual at layer L of the position right after `<cpu>`.
+vector. Added to the residual at layer L of the forced `</tool_call>` right after the trigger.
 
 ## Not provided (by design)
 No task-specific routine (no permutation search, no interval arithmetic, no date logic). Families that cannot be
