@@ -177,11 +177,13 @@ def transfer_sets(n=300, seed=41, split="dev"):
 
 def literal_sets(dev_triples, n=300, seed=61, split="dev", avoid=()):
     """literal / words buckets. dev: the shipped test triples. test: fresh triples (no dev triple, no triple in avoid,
-    a not in HOLD_ALL)."""
+    a not in HOLD_ALL). Do not pass the training shots as avoid: they cover nearly every triple (first test run, 2026-12-09,
+    left about 16 items)."""
     if split == "dev": tr = list(dev_triples)
     else:
         bad = set(dev_triples) | set(avoid)
         tr = [(a, b, c) for a, b, c, _ in fit_items(list(bad), 3 * n, seed=seed) if a not in HOLD_ALL][:n]
+        assert len(tr) == n, (len(tr), n)
     return {"literal": [(a, b, c, query(a, b, c, "lit"), "") for a, b, c in tr],
             "words": [(a, b, c, query(a, b, c, "imp"), "") for a, b, c in tr]}
 

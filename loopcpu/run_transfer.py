@@ -55,7 +55,7 @@ def base_pool(n, seed):
 
 
 FIT = base_pool(args.nfit, 17); SHOTS = base_pool(4 * (args.nfit + args.nfit_ref), 29)
-TS = {**tasks.literal_sets(S["test"], args.n, split=args.split, avoid=[(a, b, c) for a, b, c, _ in FIT + SHOTS]),
+TS = {**tasks.literal_sets(S["test"], args.n, split=args.split),
       **tasks.transfer_sets(args.n, split=args.split)}
 CATS = list(TS); E2E = [k for k in CATS if k != "templates"]
 P = {k: [PRE + f"Q: {q}\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}

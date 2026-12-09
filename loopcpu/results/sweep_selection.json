@@ -1,0 +1,629 @@
+{
+ "rule": "dev score = unweighted mean end-to-end accuracy over the 9 dev sets\n              literal, words, heldout_num, wk_a, wk_b, ref_a, ref_b, comp_a, comp_b\n  channels (run_channel.py): for each (model, arm, beta), the (R, L, write) with the highest dev score;\n              ties: smaller R, then smaller L, then keep < fillmix < fillmix_sym.\n              Headline per (model, arm): the beta with the highest dev score among those with text KL <= 0.05\n              (the 2c level; threshold fixed before the sweep). Every beta is still scored on test, as a curve.\n  frozen port (run_transfer.py, policy T+L): for each (model, probe in base / ref), the (R, L) grid cell with the\n              highest dev score; same tie rule.",
+ "kl_max": 0.05,
+ "channel": [
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "newdim",
+   "beta": 1.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix_sym",
+   "dev_score": 0.3062962962962963,
+   "text_kl": 0.0,
+   "dev": {
+    "literal": 0.96,
+    "words": 0.7733333333333333,
+    "wk_a": 0.013333333333333334,
+    "wk_b": 0.04,
+    "ref_a": 0.21,
+    "ref_b": 0.11666666666666667,
+    "comp_a": 0.056666666666666664,
+    "comp_b": 0.09,
+    "heldout_num": 0.49666666666666665
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim",
+   "beta": 1.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.2888888888888889,
+   "text_kl": 0.0,
+   "dev": {
+    "literal": 0.9733333333333334,
+    "words": 0.7533333333333333,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.02,
+    "ref_a": 0.17666666666666667,
+    "ref_b": 0.07333333333333333,
+    "comp_a": 0.06,
+    "comp_b": 0.04666666666666667,
+    "heldout_num": 0.49333333333333335
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "newdim_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.5348148148148149,
+   "text_kl": 0.05533158235872785,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.7633333333333333,
+    "wk_a": 0.006666666666666667,
+    "wk_b": 0.4266666666666667,
+    "ref_a": 0.7333333333333333,
+    "ref_b": 0.6433333333333333,
+    "comp_a": 0.2866666666666667,
+    "comp_b": 0.44666666666666666,
+    "heldout_num": 0.5266666666666666
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim_lora",
+   "beta": 0.3,
+   "R": 4,
+   "L": 4,
+   "write": "fillmix",
+   "dev_score": 0.47555555555555556,
+   "text_kl": 0.01255723686578373,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.7766666666666666,
+    "wk_a": 0.0,
+    "wk_b": 0.2733333333333333,
+    "ref_a": 0.6933333333333334,
+    "ref_b": 0.6533333333333333,
+    "comp_a": 0.10333333333333333,
+    "comp_b": 0.20666666666666667,
+    "heldout_num": 0.5933333333333334
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "newdim_lora",
+   "beta": 1.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.4707407407407407,
+   "text_kl": 0.07279305439442396,
+   "dev": {
+    "literal": 0.9266666666666666,
+    "words": 0.74,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.31,
+    "ref_a": 0.6966666666666667,
+    "ref_b": 0.6866666666666666,
+    "comp_a": 0.14,
+    "comp_b": 0.2,
+    "heldout_num": 0.5333333333333333
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim_lora",
+   "beta": 1.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4566666666666667,
+   "text_kl": 0.05580910807475448,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.8133333333333334,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.4033333333333333,
+    "ref_a": 0.5866666666666667,
+    "ref_b": 0.5166666666666667,
+    "comp_a": 0.09333333333333334,
+    "comp_b": 0.18,
+    "heldout_num": 0.5333333333333333
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "newdim_lora",
+   "beta": 3.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.40555555555555556,
+   "text_kl": 0.05301208576808373,
+   "dev": {
+    "literal": 0.9833333333333333,
+    "words": 0.8133333333333334,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.25666666666666665,
+    "ref_a": 0.56,
+    "ref_b": 0.18666666666666668,
+    "comp_a": 0.07333333333333333,
+    "comp_b": 0.20333333333333334,
+    "heldout_num": 0.57
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim_lora",
+   "beta": 3.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.42,
+   "text_kl": 0.05122189053023855,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.8,
+    "wk_a": 0.0,
+    "wk_b": 0.36,
+    "ref_a": 0.48,
+    "ref_b": 0.30666666666666664,
+    "comp_a": 0.10666666666666667,
+    "comp_b": 0.19333333333333333,
+    "heldout_num": 0.5533333333333333
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "quiet_lora",
+   "beta": 0.3,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.4918518518518519,
+   "text_kl": 0.030041102940837543,
+   "dev": {
+    "literal": 0.94,
+    "words": 0.75,
+    "wk_a": 0.06333333333333334,
+    "wk_b": 0.10333333333333333,
+    "ref_a": 0.69,
+    "ref_b": 0.75,
+    "comp_a": 0.17666666666666667,
+    "comp_b": 0.42,
+    "heldout_num": 0.5333333333333333
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "quiet_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.46481481481481485,
+   "text_kl": 0.00910551993486782,
+   "dev": {
+    "literal": 0.9866666666666667,
+    "words": 0.81,
+    "wk_a": 0.0,
+    "wk_b": 0.4066666666666667,
+    "ref_a": 0.6,
+    "ref_b": 0.5,
+    "comp_a": 0.11333333333333333,
+    "comp_b": 0.17,
+    "heldout_num": 0.5966666666666667
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "quiet_lora",
+   "beta": 1.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.46481481481481485,
+   "text_kl": 0.04749681707471609,
+   "dev": {
+    "literal": 0.9366666666666666,
+    "words": 0.7733333333333333,
+    "wk_a": 0.11,
+    "wk_b": 0.09666666666666666,
+    "ref_a": 0.6733333333333333,
+    "ref_b": 0.7433333333333333,
+    "comp_a": 0.1,
+    "comp_b": 0.26666666666666666,
+    "heldout_num": 0.48333333333333334
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "quiet_lora",
+   "beta": 1.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4274074074074074,
+   "text_kl": 0.020464984156812232,
+   "dev": {
+    "literal": 0.9833333333333333,
+    "words": 0.81,
+    "wk_a": 0.0,
+    "wk_b": 0.3433333333333333,
+    "ref_a": 0.5333333333333333,
+    "ref_b": 0.30666666666666664,
+    "comp_a": 0.11666666666666667,
+    "comp_b": 0.15,
+    "heldout_num": 0.6033333333333334
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "quiet_lora",
+   "beta": 3.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.40925925925925927,
+   "text_kl": 0.08278569454948108,
+   "dev": {
+    "literal": 0.9333333333333333,
+    "words": 0.76,
+    "wk_a": 0.09666666666666666,
+    "wk_b": 0.06666666666666667,
+    "ref_a": 0.54,
+    "ref_b": 0.5666666666666667,
+    "comp_a": 0.08666666666666667,
+    "comp_b": 0.15333333333333332,
+    "heldout_num": 0.48
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "quiet_lora",
+   "beta": 3.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.38407407407407407,
+   "text_kl": 0.04155175760388374,
+   "dev": {
+    "literal": 0.9833333333333333,
+    "words": 0.79,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.28,
+    "ref_a": 0.47,
+    "ref_b": 0.14333333333333334,
+    "comp_a": 0.09666666666666666,
+    "comp_b": 0.12666666666666668,
+    "heldout_num": 0.5633333333333334
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "random_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4374074074074074,
+   "text_kl": 0.024766049658258755,
+   "dev": {
+    "literal": 0.99,
+    "words": 0.7566666666666667,
+    "wk_a": 0.0,
+    "wk_b": 0.17666666666666667,
+    "ref_a": 0.7033333333333334,
+    "ref_b": 0.4866666666666667,
+    "comp_a": 0.13333333333333333,
+    "comp_b": 0.18666666666666668,
+    "heldout_num": 0.5033333333333333
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "random_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4318518518518519,
+   "text_kl": 0.009808344417251647,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.7533333333333333,
+    "wk_a": 0.0,
+    "wk_b": 0.15333333333333332,
+    "ref_a": 0.5466666666666666,
+    "ref_b": 0.4866666666666667,
+    "comp_a": 0.21333333333333335,
+    "comp_b": 0.23333333333333334,
+    "heldout_num": 0.52
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "random_lora",
+   "beta": 1.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.41444444444444445,
+   "text_kl": 0.0475666057318449,
+   "dev": {
+    "literal": 0.92,
+    "words": 0.75,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.12333333333333334,
+    "ref_a": 0.5733333333333334,
+    "ref_b": 0.6366666666666667,
+    "comp_a": 0.09,
+    "comp_b": 0.15,
+    "heldout_num": 0.48333333333333334
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "random_lora",
+   "beta": 1.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.3859259259259259,
+   "text_kl": 0.02059962701362868,
+   "dev": {
+    "literal": 0.9766666666666667,
+    "words": 0.7766666666666666,
+    "wk_a": 0.0,
+    "wk_b": 0.16666666666666666,
+    "ref_a": 0.49666666666666665,
+    "ref_b": 0.22666666666666666,
+    "comp_a": 0.10333333333333333,
+    "comp_b": 0.16666666666666666,
+    "heldout_num": 0.56
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "random_lora",
+   "beta": 3.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.38629629629629636,
+   "text_kl": 0.0672119449203213,
+   "dev": {
+    "literal": 0.9333333333333333,
+    "words": 0.7566666666666667,
+    "wk_a": 0.0,
+    "wk_b": 0.24,
+    "ref_a": 0.62,
+    "ref_b": 0.22,
+    "comp_a": 0.07333333333333333,
+    "comp_b": 0.14666666666666667,
+    "heldout_num": 0.4866666666666667
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "random_lora",
+   "beta": 3.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.3662962962962963,
+   "text_kl": 0.04759049198279778,
+   "dev": {
+    "literal": 0.9866666666666667,
+    "words": 0.76,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.15666666666666668,
+    "ref_a": 0.49,
+    "ref_b": 0.16666666666666666,
+    "comp_a": 0.07,
+    "comp_b": 0.13333333333333333,
+    "heldout_num": 0.53
+   }
+  }
+ ],
+ "headline": [
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "newdim",
+   "beta": 1.0,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix_sym",
+   "dev_score": 0.3062962962962963,
+   "text_kl": 0.0,
+   "dev": {
+    "literal": 0.96,
+    "words": 0.7733333333333333,
+    "wk_a": 0.013333333333333334,
+    "wk_b": 0.04,
+    "ref_a": 0.21,
+    "ref_b": 0.11666666666666667,
+    "comp_a": 0.056666666666666664,
+    "comp_b": 0.09,
+    "heldout_num": 0.49666666666666665
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim",
+   "beta": 1.0,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.2888888888888889,
+   "text_kl": 0.0,
+   "dev": {
+    "literal": 0.9733333333333334,
+    "words": 0.7533333333333333,
+    "wk_a": 0.0033333333333333335,
+    "wk_b": 0.02,
+    "ref_a": 0.17666666666666667,
+    "ref_b": 0.07333333333333333,
+    "comp_a": 0.06,
+    "comp_b": 0.04666666666666667,
+    "heldout_num": 0.49333333333333335
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "newdim_lora",
+   "beta": 0.3,
+   "R": 4,
+   "L": 4,
+   "write": "fillmix",
+   "dev_score": 0.47555555555555556,
+   "text_kl": 0.01255723686578373,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.7766666666666666,
+    "wk_a": 0.0,
+    "wk_b": 0.2733333333333333,
+    "ref_a": 0.6933333333333334,
+    "ref_b": 0.6533333333333333,
+    "comp_a": 0.10333333333333333,
+    "comp_b": 0.20666666666666667,
+    "heldout_num": 0.5933333333333334
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "quiet_lora",
+   "beta": 0.3,
+   "R": 12,
+   "L": 12,
+   "write": "fillmix",
+   "dev_score": 0.4918518518518519,
+   "text_kl": 0.030041102940837543,
+   "dev": {
+    "literal": 0.94,
+    "words": 0.75,
+    "wk_a": 0.06333333333333334,
+    "wk_b": 0.10333333333333333,
+    "ref_a": 0.69,
+    "ref_b": 0.75,
+    "comp_a": 0.17666666666666667,
+    "comp_b": 0.42,
+    "heldout_num": 0.5333333333333333
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "quiet_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.46481481481481485,
+   "text_kl": 0.00910551993486782,
+   "dev": {
+    "literal": 0.9866666666666667,
+    "words": 0.81,
+    "wk_a": 0.0,
+    "wk_b": 0.4066666666666667,
+    "ref_a": 0.6,
+    "ref_b": 0.5,
+    "comp_a": 0.11333333333333333,
+    "comp_b": 0.17,
+    "heldout_num": 0.5966666666666667
+   }
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "arm": "random_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4374074074074074,
+   "text_kl": 0.024766049658258755,
+   "dev": {
+    "literal": 0.99,
+    "words": 0.7566666666666667,
+    "wk_a": 0.0,
+    "wk_b": 0.17666666666666667,
+    "ref_a": 0.7033333333333334,
+    "ref_b": 0.4866666666666667,
+    "comp_a": 0.13333333333333333,
+    "comp_b": 0.18666666666666668,
+    "heldout_num": 0.5033333333333333
+   }
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "arm": "random_lora",
+   "beta": 0.3,
+   "R": 8,
+   "L": 8,
+   "write": "fillmix",
+   "dev_score": 0.4318518518518519,
+   "text_kl": 0.009808344417251647,
+   "dev": {
+    "literal": 0.98,
+    "words": 0.7533333333333333,
+    "wk_a": 0.0,
+    "wk_b": 0.15333333333333332,
+    "ref_a": 0.5466666666666666,
+    "ref_b": 0.4866666666666667,
+    "comp_a": 0.21333333333333335,
+    "comp_b": 0.23333333333333334,
+    "heldout_num": 0.52
+   }
+  }
+ ],
+ "transfer": [
+  {
+   "model": "Qwen3-0.6B-Base",
+   "probe": "base",
+   "R": 8,
+   "L": 8,
+   "dev_score": 0.30148148148148146
+  },
+  {
+   "model": "Qwen3-0.6B-Base",
+   "probe": "ref",
+   "R": 8,
+   "L": 8,
+   "dev_score": 0.3185185185185185
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "probe": "base",
+   "R": 4,
+   "L": 8,
+   "dev_score": 0.32407407407407407
+  },
+  {
+   "model": "Qwen3-1.7B-Base",
+   "probe": "ref",
+   "R": 8,
+   "L": 8,
+   "dev_score": 0.3188888888888888
+  }
+ ],
+ "test_commands": [
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim-R12-b1-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim --R 12 --beta 1 --Ls 12 --writes fillmix_sym --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim-R8-b1-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim --R 8 --beta 1 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R8-b0.3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 8 --beta 0.3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R4-b0.3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 4 --beta 0.3 --Ls 4 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R12-b1-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 12 --beta 1 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R8-b1-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 8 --beta 1 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R8-b3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 8 --beta 3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-newdim_lora-R8-b3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm newdim_lora --R 8 --beta 3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R12-b0.3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 12 --beta 0.3 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R8-b0.3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 8 --beta 0.3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R12-b1-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 12 --beta 1 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R8-b1-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 8 --beta 1 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R12-b3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 12 --beta 3 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-quiet_lora-R8-b3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm quiet_lora --R 8 --beta 3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R8-b0.3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 8 --beta 0.3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R8-b0.3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 8 --beta 0.3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R12-b1-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 12 --beta 1 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R8-b1-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 8 --beta 1 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R12-b3-0.6B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 12 --beta 3 --Ls 12 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-random_lora-R8-b3-1.7B loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm random_lora --R 8 --beta 3 --Ls 8 --writes fillmix --split test --load",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-0.6B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-transfer-0.6B -t 02:00:00 loopcpu/jobs/run.sbatch python loopcpu/run_transfer.py --split test --Rs 8 --grid 8:8",
+  "LW_CAP_GB=80 LW_MODEL=Qwen/Qwen3-1.7B-Base LC_OUT=/nobackup/proj/disk/assert-kth/personal/andre/weight-space-micromachines/loopcpu/out/sweep sbatch -J test-transfer-1.7B -t 02:00:00 loopcpu/jobs/run.sbatch python loopcpu/run_transfer.py --split test --Rs 4,8 --grid 4:8,8:8"
+ ]
+}

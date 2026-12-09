@@ -43,7 +43,7 @@ for key, row in sel["channel"].items():
     m, arm, _ = key; h = sel["headline"].get((m, arm))
     if row["text_kl"] <= args.kl_max and (h is None or row["dev_score"] > h["dev_score"]): sel["headline"][m, arm] = row
     model = {"Qwen3-0.6B-Base": "Qwen/Qwen3-0.6B-Base", "Qwen3-1.7B-Base": "Qwen/Qwen3-1.7B-Base"}[m]
-    cmds.append(f"LW_MODEL={model} LC_OUT={args.dir} sbatch -J test-{arm}-R{row['R']}-b{row['beta']:g}-{m[6:10]} "
+    cmds.append(f"LW_CAP_GB=80 LW_MODEL={model} LC_OUT={args.dir} sbatch -J test-{arm}-R{row['R']}-b{row['beta']:g}-{m[6:10]} "
                 f"loopcpu/jobs/run.sbatch python loopcpu/run_channel.py --arm {arm} --R {row['R']} --beta {row['beta']:g} "
                 f"--Ls {row['L']} --writes {row['write']} --split test --load")
 
@@ -60,7 +60,7 @@ for f in sorted(glob.glob(os.path.join(args.dir, "transfer_*_dev.json"))):
 for m in {m for m, _ in sel["transfer"]}:
     cells = sorted({(v["R"], v["L"]) for (mm, _), v in sel["transfer"].items() if mm == m})
     model = {"Qwen3-0.6B-Base": "Qwen/Qwen3-0.6B-Base", "Qwen3-1.7B-Base": "Qwen/Qwen3-1.7B-Base"}[m]
-    cmds.append(f"LW_MODEL={model} LC_OUT={args.dir} sbatch -J test-transfer-{m[6:10]} -t 02:00:00 loopcpu/jobs/run.sbatch "
+    cmds.append(f"LW_CAP_GB=80 LW_MODEL={model} LC_OUT={args.dir} sbatch -J test-transfer-{m[6:10]} -t 02:00:00 loopcpu/jobs/run.sbatch "
                 f"python loopcpu/run_transfer.py --split test --Rs {','.join(sorted({str(R) for R, _ in cells}))} "
                 f"--grid {','.join(f'{R}:{L}' for R, L in cells)}")
 

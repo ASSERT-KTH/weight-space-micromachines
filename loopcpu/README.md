@@ -335,3 +335,72 @@ Step counts (min / median / max over 500 inputs): mul_add (a 11-29, b 3-9) 14 / 
 6 / 62 / 122; gcd(a,b)+c (a, b 1-99, by subtraction) 8 / ~78 / ~700; fib(n)+c (n 0-24) 3 / 45 / 87.
 Open for 3c: results reach 5 digits (fib(24)+99 = 46467) but the writer bank writes 3, so either widen the writer or
 cap the task ranges; registers are integer digits, so the writer needs a one-hot (eq-gate) layer in front.
+
+### Step 2e results (dev sweep: 62 runs; test: the 22 dev-selected configurations, scored once; `results/sweep.md`)
+
+Score = mean end-to-end accuracy over the 9 sets. Headline beta per arm (best dev score with text KL <= 0.05):
+
+| model | arm | beta | R / L | text KL | dev | test |
+|---|---|---|---|---|---|---|
+| 0.6B | frozen port, base probe (step 2) | - | 8 / 8 | 0 | 30.1 | 33.0 |
+| 0.6B | newdim (host frozen) | - | 12 / 12 | 0 | 30.6 | 36.1 |
+| 0.6B | newdim_lora | none meets KL <= 0.05 (best: 0.3, R8, KL 0.055) | 8 / 8 | 0.055 | 53.5 | 51.5 |
+| 0.6B | quiet_lora | 0.3 | 12 / 12 | 0.030 | 49.2 | 44.9 |
+| 0.6B | random_lora | 0.3 | 8 / 8 | 0.025 | 43.7 | 43.8 |
+| 1.7B | frozen port, base probe (step 2) | - | 4 / 8 | 0 | 32.4 | 29.0 |
+| 1.7B | newdim (host frozen) | - | 8 / 8 | 0 | 28.9 | 34.7 |
+| 1.7B | newdim_lora | 0.3 | 4 / 4 | 0.013 | 47.6 | 46.3 |
+| 1.7B | quiet_lora | 0.3 | 8 / 8 | 0.009 | 46.5 | 46.3 |
+| 1.7B | random_lora | 0.3 | 8 / 8 | 0.010 | 43.2 | 45.7 |
+
+* Aggregate test scores are within -4 / +6 points of dev: the dev-side choices did not inflate the overall numbers.
+* The quiet-vs-random advantage of step 2c mostly does not survive: on test 44.9 vs 43.8 (0.6B) and 46.3 vs 45.7 (1.7B).
+* beta = 0.3 wins on dev for every LoRA arm and model. Unexplained: on 1.7B the text KL at beta 0.3 is *lower* than at
+  beta 1 and 3 (e.g. quiet_lora 0.009 / 0.021 / 0.042); 0.6B newdim_lora exceeds the KL limit at every beta.
+* Per column, stated-earlier **b** operands roughly halve on test (0.6B newdim_lora ref_b 64.3 -> 36.3, comp_b 44.7 ->
+  22.0) while **a** operands hold (ref_a 73.3 -> 71.0). The channel is not the cause (ref_b read accuracy is higher on
+  test: 69.0 -> 79.3). Cause: Qwen merges `*` with the first letter of two of the four test names (`*I`vy, `*L`iz;
+  the dev names Ben, Eva, Leo, Zoe keep a separate `*`), and the token reader's `*`-merged list holds only `*s`, `*n`,
+  `*t`, so the circuit sees no operator and stays silent on about half the test b-items. A reader coverage bug that only
+  the fresh test pool exposed; not fixed in these numbers.
+* World-knowledge a: 0 on dev, 10-35 on test. The test A-facts' values (12, 14, 15, 20, 24, 25) overlap the trained
+  values (12, 15, 20, 24, 26) more than the dev ones did, so this is likely a value prior, not fact retrieval.
+* The dev `words` set (shipped test triples) has a in {17, 19, 23, 27} on about 21% of items, which no channel now sees in
+  training; that is why dev words is 75-81 (test words, with HOLD_ALL excluded, 94-100).
+* Disclosure: the first test run built `literal` / `words` test sets of only ~16 items (the sampler excluded every
+  training-shot triple, which covers nearly all triples); fixed to exclude only dev triples and held-out numbers
+  (300 items) and rerun with the same selected configurations. The first run's files are kept in
+  `out/sweep/test_run1_small_literal/`. Test facts were also filtered, before any test scoring, to ones both hosts know.
+
+## Step 3c: token reader -> CPU loop -> variable-width writer, four task families (2026-12-09)
+
+`progreader.py` (compiled reader, CPU loading map, out net, slot net), `cpuimplant.py`, `vwriter.py`, `run_cpu_e2e.py`.
+One implant, one few-shot prefix (one shot per family), four formats: `(23*7)`, `(sum 1 to 12)`, `(fib 12)`,
+`(gcd 84 36)`. The reader finds the pattern ending at each `)+` and loads the family's program (fixed ROM) and the
+operands into the CPU; the loop runs to HALT (budget 1024, timeout = silent); the result (1-5 digits) is written over
+the span as ` ( the .. (` + P (or ` (` + P when it fills the span exactly); silent when P does not fit. The program
+is selected by the reader, not read from hidden states (that is step 4 / later).
+
+`tests/test_progreader.py` (CPU and CUDA): compiled pipeline vs Python reference on token strings with valid spans,
+one-token near misses, noise, `gcd(0, b)` (never halts) and results too long for their span: **0 mismatches** (1320
+CPU calls incl. 33 timeouts and 59 too-long results, 6400+ slots, every F row and G).
+
+Exact-answer accuracy (%), 300 items per family; L = 8 is the a-priori choice (latent_write's shipped layer), L = 4 and
+12 shown as sensitivity, not a selection:
+
+| model | family | CPU steps (min / med / max) | plain | text oracle `(P)+c` | text the write stands for | implant L4 | **L8** | L12 |
+|---|---|---|---|---|---|---|---|---|
+| 0.6B | mul | 14 / 26 / 38 | 13.0 | 97.7 | 96.0 | 94.0 | **93.7** | 94.3 |
+| 0.6B | sum 1..n (n 2-60) | 10 / 130 / 242 | 0.7 | 79.7 | 68.0 | 88.7 | **64.3** | 61.3 |
+| 0.6B | fib n (n 2-20) | 10 / 45 / 73 | 0.3 | 82.7 | 86.7 | 89.3 | **81.7** | 59.3 |
+| 0.6B | gcd (answer 2-15) | 13 / 40 / 261 | 0.0 | 99.0 | 26.3 | 94.0 | **90.0** | 85.3 |
+| 1.7B | mul | 14 / 26 / 38 | 23.3 | 98.3 | 98.3 | 98.7 | **97.7** | 95.7 |
+| 1.7B | sum | 10 / 130 / 242 | 1.3 | 96.3 | 94.0 | 93.7 | **93.0** | 64.0 |
+| 1.7B | fib | 10 / 45 / 73 | 6.0 | 96.7 | 96.3 | 94.0 | **91.0** | 60.0 |
+| 1.7B | gcd | 13 / 40 / 261 | 12.7 | 99.3 | 93.3 | 80.3 | **89.0** | 90.3 |
+
+No timeouts on the task items; prompts without a pattern (free text, near-miss prefixes): logits bit-identical, at
+every L. The CPU is exact, so every gap to the text oracle is the writer's (a linear bank per slot over
+[length, digits]). Against the hand-off's pass bar (close to the text oracle): met for mul; 3-10 points short for sum,
+fib, gcd on 1.7B at L8; on 0.6B the 4-digit sums lose most at L8 / L12 (64 / 61) but not at L4 (89). On 0.6B gcd the
+write (90-94) beats the text it stands for (26: the 0.6B host is confused by ` ( the the the (6)+c`).

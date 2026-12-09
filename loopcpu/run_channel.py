@@ -270,7 +270,7 @@ if not args.load: torch.save({"params": [p.detach().cpu() for p in params], "arg
 
 # ------------------------------------------------------------------ evaluation: read accuracy on test sets
 SEEN = [(a, b, c) for a, b, c, _ in FIT + SH]
-TS = {**tasks.literal_sets(S["test"], args.n, split=args.split, avoid=SEEN), **tasks.transfer_sets(args.n, split=args.split)}
+TS = {**tasks.literal_sets(S["test"], args.n, split=args.split), **tasks.transfer_sets(args.n, split=args.split)}
 res["split"] = args.split
 P = {k: [PRE + f"Q: {q}\nA: " for a, b, c, q, ctx in v] for k, v in TS.items()}
 ANS = {k: [a * b + c for a, b, c, q, ctx in v] for k, v in TS.items()}
