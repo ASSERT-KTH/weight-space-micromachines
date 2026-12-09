@@ -1,0 +1,69 @@
+{
+ "Qwen3-0.6B-Base": {
+  "policies": {
+   "T": {
+    "policy": "T",
+    "mode": "single",
+    "R": 4,
+    "L": 4,
+    "dev_score": 0.20275
+   },
+   "L": {
+    "policy": "L",
+    "mode": "two",
+    "R": 24,
+    "L": 4,
+    "dev_score": 0.373
+   },
+   "TL": {
+    "policy": "TL",
+    "mode": "two",
+    "R": 24,
+    "L": 4,
+    "dev_score": 0.482
+   },
+   "TLagree": {
+    "policy": "TLagree",
+    "mode": "two",
+    "R": 24,
+    "L": 4,
+    "dev_score": 0.368
+   }
+  },
+  "n_candidates": 75
+ },
+ "Qwen3-1.7B-Base": {
+  "policies": {
+   "T": {
+    "policy": "T",
+    "mode": "single",
+    "R": 4,
+    "L": 4,
+    "dev_score": 0.21625
+   },
+   "L": {
+    "policy": "L",
+    "mode": "two",
+    "R": 8,
+    "L": 4,
+    "dev_score": 0.42175
+   },
+   "TL": {
+    "policy": "TL",
+    "mode": "two",
+    "R": 24,
+    "L": 4,
+    "dev_score": 0.4835
+   },
+   "TLagree": {
+    "policy": "TLagree",
+    "mode": "two",
+    "R": 8,
+    "L": 4,
+    "dev_score": 0.4215
+   }
+  },
+  "n_candidates": 75
+ },
+ "rule": "Step 4 selection rule (fixed 2026-12-09, before any step-4 implant result was seen):\n\n  dev score = unweighted mean exact-answer accuracy over the 20 dev sets (4 families x 5 operand sources, n = 200 each)\n  T (token reader only): the write layer L with the highest dev score.\n  L, TL, TLagree: the (read mode, R, L) with the highest dev score over the grid\n      single: R in {4, 8, 12, ...} with R <= L;  two: R in {4, 8, ..., 24};  L in {4, 8, 12}.\n  ties: single before two (no second prefill), then smaller R, then smaller L.\n  Headline arm: TL. Controls (corrupt / mean / shuffle), the abstention curve and the fixed-K curve run at the TL pick.\n  Test: scored once, at these picks, with the base arms (plain, text oracle, text the write stands for, Python tool,\n  fixed-function implant).\n\npython loopcpu/select4.py   (reads $LC_OUT or loopcpu/out/step4) -> loopcpu/results/step4_selection.json\n"
+}
