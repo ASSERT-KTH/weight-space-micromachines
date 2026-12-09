@@ -383,7 +383,7 @@ is selected by the reader, not read from hidden states (that is step 4 / later).
 
 `tests/test_progreader.py` (CPU and CUDA): compiled pipeline vs Python reference on token strings with valid spans,
 one-token near misses, noise, `gcd(0, b)` (never halts) and results too long for their span: **0 mismatches** (1320
-CPU calls incl. 33 timeouts and 59 too-long results, 6400+ slots, every F row and G).
+CPU calls incl. 33 timeouts and 59 too-long results, 6472 slots, every F row and G).
 
 Exact-answer accuracy (%), 300 items per family; L = 8 is the a-priori choice (latent_write's shipped layer), L = 4 and
 12 shown as sensitivity, not a selection:
