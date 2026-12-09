@@ -86,6 +86,7 @@ ap.add_argument('--corrupt', default='', help="LIB: tool:a-b,c-d swaps output to
 ap.add_argument('--init_inwire', default='', help='in-wire state to start from; rows mapped by tool name via --init_inwire_names')
 ap.add_argument('--init_inwire_names', default='calc,track_gen,order_gen,interval_gen,turtle_gen,truth_gen,expr_gen,calc_gen,bool_gen')
 ap.add_argument('--scramble', type=int, default=0, help='LIB: derange every non-calculator tool output')
+ap.add_argument('--cpu_tools', type=int, default=0, help='1: calc_s4 and the 8 BBH tools run as programs on one universal CPU (rl/library/cpu_tools.py, loopcpu/); same readers, same write directions')
 ap.add_argument('--impl_train', type=int, default=0, help='arm C: every BBH implant weight trainable (exact init, soft writer)')
 ap.add_argument('--impl_lr_reader', type=float, default=1e-4); ap.add_argument('--impl_lr_core', type=float, default=1e-4)
 ap.add_argument('--impl_lr_writer', type=float, default=1e-3); ap.add_argument('--impl_ste', type=int, default=0)
@@ -181,7 +182,11 @@ W_ref = Q.fuse({k: v.detach() for k, v in P32.items()}, torch.bfloat16) if a.kl 
 imp = None
 if HAS_IMPL:
     hf = AutoModelForCausalLM.from_pretrained(a.host, dtype=torch.bfloat16).to(dev).eval()
-    imp = CalcImplant(hf, tok, a.B_max, fused=bool(a.fused), random=('digits' if IS_R else None))
+    if a.cpu_tools:
+        import cpu_tools as CPT
+        imp = CPT.CPUCalc(hf, tok, a.B_max, random=('digits' if IS_R else None))
+    else:
+        imp = CalcImplant(hf, tok, a.B_max, fused=bool(a.fused), random=('digits' if IS_R else None))
     RESID_NORM = None
     if HAS_LINKS and 'emb' in (a.link_spec or DEFAULT_SPEC.get(a.arm, '')):
         # typical residual norm at each layer's INPUT, at positions holding a digit token (8-shot prefix)
@@ -227,7 +232,8 @@ if HAS_IMPL:
                     x_, y_ = pr[0], pr[2]; tx, ty = tok.encode(x_)[0], tok.encode(y_)[0]   # single-char pair 'a-b' (b may be '-')
                     ix, iy = ids_.index(tx), ids_.index(ty); perm[ix], perm[iy] = iy, ix
                 perm = perm.to(dev); print('CORRUPT', n, a.corrupt, 'rows changed', int((perm != torch.arange(len(ids_), device=dev)).sum()), flush=True)
-            TOOLS.append(BBHTool(n, M_, a.B_max, perm=perm))
+            if a.cpu_tools: TOOLS.append(CPT.CPUTool(n, M_, a.B_max, integ.SPECS[n]['syms'], perm=perm))
+            else: TOOLS.append(BBHTool(n, M_, a.B_max, perm=perm))
         if a.distractors or a.distr_harmful:                # irrelevant implants: deranged reader symbols + deranged outputs
             import copy as _cpd
             shallow = [n for n in ('track_gen', 'order_gen', 'interval_gen', 'turtle_gen', 'truth_gen') if n in TOOL_NAMES]

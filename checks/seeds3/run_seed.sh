@@ -10,6 +10,8 @@
 #   m1m_sK     (e) all implants on the mixed task (m1 with --cw_mask 1), from the clean SFT host, 150 u; test 400 + LOO
 #   aNL_sK     (e) plain RL (no implants) from the worked-solution SFT host (sft_warm.py on union_nl.jsonl), 150 u
 #   m3_sK      (e) plain RL from the tagged SFT host (m3), 150 u
+#   m1mCPU_sK  m1m with calc_s4 and the 8 BBH tools run as programs on one universal CPU (--cpu_tools 1; loopcpu/README.md);
+#              needs a code tree that also holds loopcpu/ and the CPU-aware rl/library (S3_CODE=checks/seeds3/code_cpu)
 #   W3d_sK     (f) wiring arm W3d: links initialised from the SFT-distilled W3e links, 300 u, dev 800 every 25; then a
 #              separate test call (GSM8K test + GSM-Hard, links on / host only) into $WSM_DATA/runs/TEST_W3d_sK
 # All 64 prompts x G8, lr 1e-6, Dr.GRPO, no KL, T 1.0. The original runs were cluster-queue jobs with a 3.5 h (m4 / m2) or
@@ -22,7 +24,7 @@
 # Outputs: $WSM_DATA/runs/NAME/{steps.jsonl,test_eval.json,config.json,...} (WSM_DATA default <release>/runs/seeds3);
 # reduce them into res/ with: python3 checks/seeds3/reduce_run.py $WSM_DATA/runs/NAME NAME
 NAME=$1
-[ -n "$NAME" ] || { echo "usage: $0 m4_sK|m2_sK|LIB_sK|LIBscr_sK|m1m_sK|aNL_sK|m3_sK|W3d_sK"; exit 64; }
+[ -n "$NAME" ] || { echo "usage: $0 m4_sK|m2_sK|LIB_sK|LIBscr_sK|m1m_sK|m1mCPU_sK|aNL_sK|m3_sK|W3d_sK"; exit 64; }
 HERE=$(cd "$(dirname "$0")" && pwd); REL=$(cd $HERE/../.. && pwd)
 B=${WSM_DATA:-$REL/runs/seeds3}; RUN=$B/runs/$NAME; mkdir -p $B/runs $B/hosts $B/logs $B/resume $RUN
 exec 9> $B/.prep.lock; flock 9      # runs started in parallel build the shared code tree / data / hosts / libs one at a time
@@ -82,6 +84,7 @@ case $NAME in
   LIB_s*)    ARGS="$LIBG --scramble 0 --seed $S";;
   LIBscr_s*) ARGS="$LIBG --scramble 1 --seed $S";;
   m1m_s*)    prep_host sft_host;       prep_pylib; ARGS="$MIX --host $B/hosts/sft_host --plain 0 --cw_mask 1 --seed $S";;
+  m1mCPU_s*) prep_host sft_host;       prep_pylib; ARGS="$MIX --host $B/hosts/sft_host --plain 0 --cw_mask 1 --cpu_tools 1 --seed $S";;
   aNL_s*)    prep_host sft_host_nl;    prep_pylib; ARGS="$MIX --host $B/hosts/sft_host_nl --plain 1 --seed $S";;
   m3_s*)     prep_host sft_host;       prep_pylib; ARGS="$MIX --host $B/hosts/sft_host --plain 1 --seed $S";;
   W3d_s*)    KIND=w; ARGS="--arm W3d --init_links runs/sft3_W3e_lr1e-2/links_final.pt --updates 300 --dev_every 25 --dev_extra 64 \

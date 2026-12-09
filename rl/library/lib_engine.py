@@ -410,8 +410,9 @@ class LibEngine(Engine):
     def _mut(self):
         m = [self.tokb, self.slot, self.glen, self.done, self.out_tok, self.out_lp, self.out_w, self.out_wt, self.out_dec3]
         if self.imp_on:
-            m += [self.imp.sym_h, self.imp.S_h, self.imp.key_h] + ([self.imp.fst] if hasattr(self.imp, 'fst') else [])   # calc_tag filter state
-            for t in self.tools: m += [t.sym_h, t.S_h, t.key_h]
+            m += list(self.imp.state_tensors()) if hasattr(self.imp, 'state_tensors') else \
+                [self.imp.sym_h, self.imp.S_h, self.imp.key_h] + ([self.imp.fst] if hasattr(self.imp, 'fst') else [])   # calc_tag filter state
+            for t in self.tools: m += list(t.state_tensors()) if hasattr(t, 'state_tensors') else [t.sym_h, t.S_h, t.key_h]
             if self.mwire is not None: m += [self.iw_h, self.iw_prev, self.iw_sup]
             if self.iftool is not None:
                 m += [self.out_ifw, self.if_prev_f, self.if_lat, self.if_ans]
