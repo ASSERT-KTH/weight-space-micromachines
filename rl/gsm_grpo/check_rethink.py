@@ -52,7 +52,7 @@ def ref_generate(net, seqs, max_new):        # == run_gsm_v2.generate (hooks do 
 
 cut = lambda ids: tok.decode(ids).replace('<|endoftext|>', '').split('\n\n')[0]
 # reference: calc_s4 hook, then the rethink hooks (attached after: it sees the calculator's write)
-net = attach(hf, tok, machines=('calc_s4',), veto=os.path.join(C.REPO, 'veto_qwen3.pt'), veto_machines=('calc_s4',), zero_os=True)
+net = attach(hf, tok, machines=('calc_s4',), veto=os.path.join(C.REPO, 'runs', 'veto_qwen3.pt'), veto_machines=('calc_s4',), zero_os=True)
 rc = RethinkCircuitV2(hf, tok, mode='gated', detector=DET, intervene='hybrid', cap=300, dirs=DIRS)
 ref = []
 for b in range(0, len(qids), 8):                 # the rethink circuit's cache assumes a fresh KV cache per batch

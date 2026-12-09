@@ -62,7 +62,7 @@ W = Q.fuse(Q.load_hf_params(dtype=DT), DT)
 for mode in ['plain', 'calc']:
     R = {}
     if not a.skip_ref:
-        net = attach(hf, tok, machines=(a.machine,), veto=os.path.join(C.REPO, 'veto_qwen3.pt'), veto_machines=(a.machine,),
+        net = attach(hf, tok, machines=(a.machine,), veto=os.path.join(C.REPO, 'runs', 'veto_qwen3.pt'), veto_machines=(a.machine,),
                      zero_os=a.machine != 'calc_s3') if mode == 'calc' else None
         torch.cuda.synchronize(); t0 = time.time(); ref = []
         for b in range(0, len(items), a.bs):
@@ -73,7 +73,7 @@ for mode in ['plain', 'calc']:
         R['ref_acc'] = 100 * sum(C.score(tok, x, r['gold'])[0] for x, r in zip(ref, items)) / len(items)
         if a.ref_bs1:
             if mode == 'calc':
-                net = attach(hf, tok, machines=(a.machine,), veto=os.path.join(C.REPO, 'veto_qwen3.pt'), veto_machines=(a.machine,), zero_os=a.machine != 'calc_s3')
+                net = attach(hf, tok, machines=(a.machine,), veto=os.path.join(C.REPO, 'runs', 'veto_qwen3.pt'), veto_machines=(a.machine,), zero_os=a.machine != 'calc_s3')
             ref1 = []
             for q in qids: ref1 += ref_generate(net, [pre + q], a.max_new)
             if net is not None: net.detach()
