@@ -1,0 +1,46 @@
+{
+ "track3": {
+  "None": 28
+ },
+ "order3": {
+  "text": 28
+ },
+ "track5": {
+  "None": 28
+ },
+ "order5": {
+  "text": 28
+ },
+ "track7": {
+  "None": 28
+ },
+ "order7": {
+  "text": 28
+ },
+ "temporal": {
+  "None": 28
+ },
+ "navigate": {
+  "align": 2,
+  "None": 26
+ },
+ "lies": {
+  "None": 28
+ },
+ "multistep_arithmetic_two": {
+  "None": 28
+ },
+ "boolean_expressions": {
+  "None": 28
+ },
+ "object_counting": {
+  "None": 25,
+  "wrong": 3
+ },
+ "gsm": {
+  "wrong": 13,
+  "noann": 3,
+  "None": 200,
+  "ambig": 41
+ }
+}
