@@ -103,9 +103,13 @@ def build_reader():
     return compile_net(net, outs)
 
 
-def load_map(sp):
-    """Exact affine map reader-out -> CPU state:  state = rd @ M + c0  (rows of rd: RD_OUT)."""
-    M = torch.zeros(RD_OUT, sp.size); c0 = torch.zeros(sp.size)
+def rd_out(mmax=MMAX): return 1 + len(FAMS) + 4 + mmax
+
+
+def load_map(sp, mmax=MMAX):
+    """Exact affine map reader-out -> CPU state:  state = rd @ M + c0  (rows of rd: rd_out(mmax); the m one-hot rows
+    load nothing)."""
+    M = torch.zeros(rd_out(mmax), sp.size); c0 = torch.zeros(sp.size)
     c0[sp.pc(0)] = 1.0
     for fi, f in enumerate(FAMS):
         M[1 + fi] = torch.tensor(cpumod.encode(sp, PROGS[f], CONST_REGS[f], pc=sp.N))   # ROM + constants, pc all-zero
@@ -135,15 +139,16 @@ CPF = 1 + ND + 10 * ND        # per-cp features from the out net
 SLOT_IN = CPF + MMAX          # + m one-hot from the reader
 
 
-def build_slot():
-    """Lookahead window (offsets 1..NSLOT) of per-position [cp features (CPF), m one-hot (MMAX)] ->
-    F = NSLOT blocks of FB (block i-1 for slot i), then G."""
-    net = Net(NSLOT * SLOT_IN); A = net.AND
-    x = lambda i, j: net.inp((i - 1) * SLOT_IN + j)
+def build_slot(mmax=MMAX):
+    """Lookahead window (offsets 1..mmax) of per-position [cp features (CPF), m one-hot (mmax)] ->
+    F = mmax blocks of FB (block i-1 for slot i), then G. (mmax = MMAX: the step-3c net; step 4 uses longer spans.)"""
+    sin = CPF + mmax
+    net = Net(mmax * sin); A = net.AND
+    x = lambda i, j: net.inp((i - 1) * sin + j)
     outs, G = [], Lin()
-    for i in range(1, NSLOT + 1):
-        mge = lsum(x(i, CPF + m - 1) for m in range(i, MMAX + 1))                         # [m >= i]
-        fits = lsum(A(x(i, 1 + k - 1), x(i, CPF + m - 1)) for m in range(1, MMAX + 1)
+    for i in range(1, mmax + 1):
+        mge = lsum(x(i, CPF + m - 1) for m in range(i, mmax + 1))                         # [m >= i]
+        fits = lsum(A(x(i, 1 + k - 1), x(i, CPF + m - 1)) for m in range(1, mmax + 1)
                     for k in range(1, min(m, ND) + 1))                                    # [len(P) <= m]
         g = A(x(i, 0), mge, fits); G = G + g
         outs.append(g)

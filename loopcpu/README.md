@@ -404,3 +404,49 @@ every L. The CPU is exact, so every gap to the text oracle is the writer's (a li
 [length, digits]). Against the hand-off's pass bar (close to the text oracle): met for mul; 3-10 points short for sum,
 fib, gcd on 1.7B at L8; on 0.6B the 4-digit sums lose most at L8 / L12 (64 / 61) but not at L4 (89). On 0.6B gcd the
 write (90-94) beats the text it stands for (26: the 0.6B host is confused by ` ( the the the (6)+c`).
+
+## Step 4: the universal implant vs every arm, on implied-operand and variable-step tasks (2026-12-09)
+
+`tasks4.py` (items), `port4.py` (implant), `run_step4.py` (harness), `select4.py` (selection rule),
+`tests/test_port4.py` (circuit check).
+
+**Tasks.** The four step-3c families (`(23*7)`, `(sum 1 to 12)`, `(fib 12)`, `(gcd 84 36)`, all `+c`, the step-3c
+one-shot-per-family prefix), each with five operand sources: `lit` (digits), `words` (`(fib eight)`), `wk` (world
+knowledge: `(fib the number of holes on a golf course)`), `ref` (bound to an earlier sentence next to a distractor:
+`Eva has 18 marbles and 19 stamps. What is (fib Eva's marbles)+80?`), `comp` (worked out: `Eva had 9 marbles and found
+6 more.`). sum / fib have one operand, so their non-literal sets are fully implied; mul / gcd `words` sets write both
+operands as words, their wk / ref / comp sets imply one operand and keep the other as digits (mixed). 20 sets; the
+facts, names and things of the dev and test sets come from the step-2e dev / test pools (test facts: ones both hosts
+know); probes are fitted on the fit pools only. Items whose result has more digits than the span has inner tokens
+cannot be written in place and are resampled: this only bites `fib_words` (`(fib twelve)` has 2 inner tokens), which
+therefore only has n <= 11.
+
+**Implant** (`port4.py`). The reader now finds spans by shape: the nearest ` (` before each `)+` (up to 16 inner
+tokens, no `)+` inside), with the family from the first inner token (`sum 1 to`, `fib`, `gcd`, or a `*`-token inside
+for mul; all 60 `*`-merged tokens of the Qwen3 vocabulary are reader symbols, which also removes the step-2e `*I` /
+`*L` gap). Per operand, a token flag says whether it is literal at its place. The latent port is one ridge probe per
+operand digit (x tens / units, y tens / units) on h_R, snapped to one-hots (argmax, margin >= tau = valid), read
+either at `)+` in the same prefill (`single`, R <= L) or at the last prompt token of a first, unmodified prefill
+(`two`: read late in pass 1, write early in pass 2; costs a second prefill). A compiled mux per operand (T / L / TL /
+TLagree, as step 2) feeds the step-3c pipeline: exact load map, CPU loop (budget 1024, timeout = silent), out net, slot
+net over the span (now up to 16 slots), big-M write at L with the variable-width bank (`vwriter.py`, spans 3-16).
+`tests/test_port4.py`: compiled reader / mux / CPU / out / slot nets vs a Python reference on token sequences with
+every family and operand shape, near misses, over-long spans and noise, random port rows (half copying the literal
+values), for all four policies, CPU and CUDA: **0 mismatches** (e.g. TL: 1932 CPU calls incl. 46 timeouts and 295
+too-long results, 10871 slots). Sizes: reader 430 units / 6565 nnz, mux 63 / 331, slot net 2016 / 6184, CPU step
+853 / 4648 (8 layers per step).
+
+**Arms.** plain host; text oracle `(P)+c`; the text the write stands for (` ( the .. (P)+c`); Python tool written
+as text (same 4 shots, each with a `Code:` line such as `fib(11)+30`; the host writes the code line, a whitelisted
+evaluator runs it; scored on the tool's value; generated tokens counted); the repo's fixed-function implant
+(latent_write `(a*b)+c`, shipped 4-slot bank at L8, its own shipped prefix; applies to mul only); the universal
+implant with T / L / TL / TLagree. Controls at the TL pick: corrupt (digit classes permuted), mean (fit set's most
+frequent digit), shuffle (another item's port value); abstention curve (tau); the CPU cut at a fixed K steps (K = 8 ..
+512, timeout = silent) next to the step histogram. Not run here: RL (optional; to be asked), a plain LoRA fine-tune on
+the tasks, and channel-trained hosts (step 2c) on the new families.
+
+**Selection rule (fixed before any step-4 implant result; `select4.py`).** dev score = unweighted mean accuracy over
+the 20 dev sets (n = 200 each). T: best L. L / TL / TLagree: best (read mode, R, L) over single (R <= L, R in 4 / 8 /
+12) and two (R in 4..24 step 4), L in 4 / 8 / 12; ties: single before two, smaller R, smaller L. Headline: TL; controls
+and curves at the TL pick. Test (n = 200 per set, new facts / names / things): scored once at the picks, with the base
+arms.

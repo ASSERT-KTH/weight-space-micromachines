@@ -12,28 +12,29 @@ from lwv1 import load, collect, ridge
 import progreader as pr
 
 
-def fit_prompts(n_fit, seed, filler=" the"):
+def fit_prompts(n_fit, seed, filler=" the", mmax=pr.MMAX):
     r = random.Random(seed); out = []
     for _ in range(n_fit):
-        m = r.randint(3, pr.MMAX); k = r.randint(1, min(m, 4))
+        m = r.randint(3, mmax); k = r.randint(1, min(m, 4))
         P = r.randint(0 if k == 1 else 10 ** (k - 1), 10 ** k - 1); c = r.randint(10, 99)
         out.append((pr.PREFIX + f"Q: What is ({pr.oracle_inner(P, m, filler)})+{c}?\nA: ", m, P))
     return out
 
 
-def fit_vbank(layers, n_fit=6000, seed=5, filler=" the"):
+def fit_vbank(layers, n_fit=6000, seed=5, filler=" the", mmax=pr.MMAX):
+    """mmax = pr.MMAX: the step-3c bank (unchanged); step 4 passes a longer mmax (slots 1..mmax)."""
     tok, _ = load()
-    items = fit_prompts(n_fit, seed, filler)
+    items = fit_prompts(n_fit, seed, filler, mmax)
     for p, m, P in items[:100]:                                    # the text is tokenized as the slots assume
         t = [tok.decode([i]) for i in tok(p, add_special_tokens=False).input_ids]
         cp = max(j for j, x in enumerate(t) if x == ")+")
         assert t[cp - m - 1] == " (" and [pr.slot_text(P, m, i, filler) for i in range(m, 0, -1)] == t[cp - m:cp], (t[cp - m - 2:cp + 1], m, P)
     t0 = [tok.decode([i]) for i in tok(items[0][0], add_special_tokens=False).input_ids]
     cp_fe = len(t0) - max(j for j, x in enumerate(t0) if x == ")+")
-    H = collect([p for p, _, _ in items], layers, [cp_fe + i for i in range(1, pr.NSLOT + 1)])
+    H = collect([p for p, _, _ in items], layers, [cp_fe + i for i in range(1, mmax + 1)])
     X = torch.tensor([pr.features(P, 1) for _, _, P in items])
     span = torch.tensor([m for _, m, _ in items])
     ENC = {}
     for l in layers:
-        ENC[l] = torch.stack([ridge(X[span >= i], H[l][span >= i, i - 1]) for i in range(1, pr.NSLOT + 1)]).cpu()   # [NSLOT, FB, D]
+        ENC[l] = torch.stack([ridge(X[span >= i], H[l][span >= i, i - 1]) for i in range(1, mmax + 1)]).cpu()   # [mmax, FB, D]
     return ENC
