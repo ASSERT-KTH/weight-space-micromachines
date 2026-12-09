@@ -46,8 +46,9 @@ def _num(v):
     return ERR if abs(v) >= LIM else (v, -1)
 
 
-def run_call(st, slots, data):
-    """One call: slots K x (op, a, b), data M words. Returns the result word (or ERR); stores it as R[call]."""
+def run_call(st, slots, data, trace=None):
+    """One call: slots K x (op, a, b), data M words. Returns the result word (or ERR); stores it as R[call].
+    trace: optional list; gets the pc of every executed slot (the continuous CPU replays this control flow)."""
     S = [ZERO] * K
     out = None
     data = [ERR if w != ERR and abs(w[0]) >= LIM else w for w in data]     # unrepresentable reads -> ERR
@@ -62,6 +63,7 @@ def run_call(st, slots, data):
     while pc < K:
         n += 1
         if n > BUDGET: out = ERR; break
+        if trace is not None: trace.append(pc)
         op, a_, b_ = slots[pc]
         a, b = src(a_), src(b_)
         nxt = pc + 1
