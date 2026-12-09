@@ -450,3 +450,66 @@ the 20 dev sets (n = 200 each). T: best L. L / TL / TLagree: best (read mode, R,
 12) and two (R in 4..24 step 4), L in 4 / 8 / 12; ties: single before two, smaller R, smaller L. Headline: TL; controls
 and curves at the TL pick. Test (n = 200 per set, new facts / names / things): scored once at the picks, with the base
 arms.
+
+### Step 4 results (dev grid: 150 configurations per host; test: scored once at the dev picks; `results/step4_test.md`, `results/step4_dev.md`)
+
+Dev picks (`results/step4_selection.json`): TL, L and TLagree all read **two-pass at R24** (last prompt token of a
+first prefill) and write at **L4** on 0.6B; on 1.7B TL also R24 / L4, L and TLagree R8 / L4; T (no port) at L4.
+In the grid, later read blocks help the bound operands (ref) and an early write helps everything; the single-pass read
+at `)+` is best for literal / words but reads almost nothing of wk / ref / comp.
+
+Exact-answer accuracy (%), test (dev in parentheses), mean over sets, n = 200 per set:
+
+| host | bucket (sets) | plain | text oracle | text the write stands for | Python tool | fixed-function implant | T | L | **TL** | TLagree |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.6B | literal (4) | 2.1 | 87.8 | 65.4 | 100.0 | 95.5 (mul only) | 92.2 | 64.5 | **92.2** | 63.9 |
+| 0.6B | implied (10) | 1.2 | 91.8 | 72.9 | 34.1 | 11.0 (mul only) | 2.6 | 39.4 | **44.4** | 39.4 |
+| 0.6B | mixed (6) | 1.5 | 91.9 | 50.8 | 21.1 | 2.5 (mul only) | 2.2 | 12.8 | **20.2** | 12.2 |
+| 0.6B | all 20 | 1.5 (1.5) | 91.0 (91.9) | 64.8 (66.0) | 43.4 (49.5) | - | 20.4 (20.3) | 36.4 (37.3) | **46.7 (48.2)** | 36.1 (36.8) |
+| 1.7B | literal (4) | 11.6 | 96.1 | 92.6 | 100.0 | 95.5 (mul only) | 95.9 | 92.1 | **95.9** | 92.5 |
+| 1.7B | implied (10) | 3.2 | 94.8 | 86.4 | 42.6 | 19.5 (mul only) | 4.5 | 42.4 | **44.4** | 42.4 |
+| 1.7B | mixed (6) | 4.6 | 90.2 | 63.8 | 27.3 | 3.0 (mul only) | 3.6 | 6.6 | **26.8** | 7.4 |
+| 1.7B | all 20 | 5.3 (5.1) | 93.7 (93.3) | 80.9 (79.8) | 49.5 (50.0) | - | 22.5 (21.6) | 41.6 (42.2) | **49.4 (48.4)** | 41.9 (42.1) |
+
+Paired bootstraps over the 4000 test items (10k resamples), TL minus arm: vs plain +45.2 [+43.7, +46.8] (0.6B) /
++44.1 [+42.5, +45.7] (1.7B); vs Python tool **+3.4 [+1.8, +4.9]** / **-0.1 [-1.7, +1.4]**; vs the text oracle -44.3 /
+-44.3. On dev, TL vs tool was -1.3 [-2.9, +0.4] / -1.7 [-3.2, -0.1]. So overall **the universal implant ties the
+Python tool** and beats the plain host by ~45 points; the token-only implant (T, = step 3c) gains only on literal sets.
+
+**The implant and the tool fail on different items.** Tool: 100% on literal sets and on number words when the host
+converts them in text (sum / fib / gcd words 93-100; mul words only 6.5 on 0.6B, 84 on 1.7B, where the host writes
+`twenty_nine*four`); on wk / ref / comp the host mostly pastes the phrase into the code (`fib(Eva's marbles)`; 48-51% of
+code lines do not run), except gcd, where it often resolves one operand (gcd ref 68). TL: 92-96 on literal (the writer
+gap of step 3c), 90-99 on words for mul / sum / fib, and ahead on bound and recalled operands for mul / sum / fib
+(1.7B mul_ref 77.5 vs 2.0; sum_ref 30 vs 0; fib_ref 32 vs 3; 0.6B mul_ref 43 vs 3.5).
+
+**The read is the bottleneck, not the loop or the write.** Loaded-value accuracy at the TL pick (test, 1.7B):
+literal 100, words 95-99 (gcd words 31.5: two 2-digit numbers from one hidden state), wk 14.5-29, ref 5.5-82,
+comp 3-14.5; the CPU result is then exact. The host follows the write: when the loaded value is wrong, the answer
+equals the wrong P + c in 72-100% of those items for mul / sum / fib (gcd 29-59: small results like 4 or 6 compete with
+the host's prior). Probe value accuracy rises with R for bound operands (two-pass ref: R4 6.8 -> R24 38.9 on 1.7B),
+not for computed ones (comp <= 10 at every R): the frozen hosts do not form "15 - 3 = 12" as a linearly readable
+value before answering.
+
+**Controls (test, at the TL pick).** The port's value carries the implied results: corrupted digits 21.3 / 21.4
+(implied bucket 2.4 / 1.9, from 44.4), the fit set's mode digits 22.9 / 23.8, another item's value 24.1 / 25.0;
+literal sets stay at 92.2 / 95.9 (tokens win the mux). Abstention (tau 0.05-0.5) lowers fire from 100 to 28-79% and
+accuracy with it (46.7 -> 28.5 on 0.6B): a silent implant leaves the host alone, which is ~0-5% on these tasks. Silence
+on prompts without a span stays as step 3c (the reader only adds the `)+`-inside rule; bit-identical check not rerun).
+
+**Variable looping carries the result.** The same CPU cut at K steps (timeout = silent), mean over the 20 test sets:
+K = 8: 1.5 / 5.1, 16: 3.2 / 6.6, 32: 18.9 / 20.2, 64: 36.1 / 38.2, 128: 41.9 / 44.4, **256 and up: 46.7 / 49.4**
+(= the unbounded run). Steps used (min / median / max per family, literal test items): mul 18 / 30 / 38, sum
+10 / 126 / 242, fib 10 / 38 / 73, gcd 13 / 41.5 / 325; misread gcd operands of 0 never halt and hit the 1024 budget
+(silent).
+
+**Cost.** Two-pass TL: one extra prefill per prompt (the first pass is the unmodified host up to block R), the CPU
+loop (median 30-126 steps of an 8-layer, 853-unit ReLU net, on the query span only), no extra tokens. Python tool:
+~10 generated tokens of code per item, then the evaluator. Within one job (same node): TL 0.0150 vs T 0.0097 s / item
+(0.6B), 0.0137 vs 0.0095 (1.7B); tool vs plain 0.087 vs 0.028 (0.6B, includes warm-up) and 0.0168 vs 0.0064 (1.7B).
+Wall clock across jobs is not comparable (different nodes, warm-up).
+
+**Caveats.** fib_words only has n <= 11 (results must fit the span). Numbers are shared between fit / dev / test (only
+facts, names and things are split). The tool arm gets the same literal-only shots as every arm; shots showing how to
+resolve an implied operand in code would likely raise it. 1.7B L and TLagree were picked at R8, TL at R24 (the rule
+picks per policy). Not run: channel-trained hosts (step 2c) on these families, a LoRA fine-tune on the tasks, RL.
