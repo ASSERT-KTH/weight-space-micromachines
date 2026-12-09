@@ -35,6 +35,14 @@ TYPES = ['NONE', 'COPY', 'LATENT', 'ENTITY']
 NI, ND = 9, 3                                                 # LATENT value head: integer / decimal digits
 F64 = torch.float64
 GCLIP = 1.0                                                   # --soft_gclip
+TAU, TOPK = 0.5, 2                                            # --soft_tau, --soft_topk: the continuous reads' relaxation
+
+
+def relax(l):
+    """softmax(l / TAU) over the TOPK largest entries (the rest 0): a continuous, sharpened, sparse distribution"""
+    l = l / TAU
+    if TOPK and l.shape[-1] > TOPK: l = l.masked_fill(l < l.topk(TOPK, -1).values[..., -1:], float('-inf'))
+    return F.softmax(l, -1)
 NF = 2 * 13 + 2                                               # smooth number features
 
 
@@ -298,17 +306,17 @@ def read_call(port, hRseq, cp, ids, tok, latent_only=False):
 def soft_reads(port, hR, cp, tabs, latent_only=False):
     """continuous reads at trigger position cp -> P (K, 21), QA, QB (K, 44), dv (M,), dp (M, cp+1); float64 on CPU"""
     op, opnd, typ, q = port.heads(hR[cp:cp + 1].float())
-    P, QA, QB = F.softmax(op[0], -1), F.softmax(opnd[0, :, 0], -1), F.softmax(opnd[0, :, 1], -1)
-    W = F.softmax(typ[0], -1).double()                                         # (M, 4): NONE COPY LATENT ENTITY
+    P, QA, QB = relax(op[0]), relax(opnd[0, :, 0]), relax(opnd[0, :, 1])
+    W = relax(typ[0]).double()                                                 # (M, 4): NONE COPY LATENT ENTITY
     T = cp + 1
     lg = (q[0] @ port.keys(hR[:T].float()).T) / math.sqrt(port.dk)              # (M, T)
-    pi = F.softmax(lg, -1).double()
+    pi = relax(lg).double()
     dev = hR.device
     nv = torch.tensor(tabs[0][:T], dtype=F64, device=dev); nok = torch.tensor(tabs[1][:T], device=dev)
     kt = torch.tensor(tabs[2][:T], dtype=F64, device=dev)
-    v_copy = (F.softmax(lg.masked_fill(~nok, -1e9), -1).double() @ nv) if bool(nok.any()) else pi.new_zeros(M)
+    v_copy = (relax(lg.masked_fill(~nok, -1e9)).double() @ nv) if bool(nok.any()) else pi.new_zeros(M)
     sgn, dig = port.value(hR[:T].float())
-    ps = F.softmax(sgn.double(), -1); pd = F.softmax(dig.double(), -1)
+    ps = relax(sgn.double()); pd = relax(dig.double())
     w_pl = torch.tensor([10.0 ** p for p in range(NI)] + [10.0 ** (p - ND) for p in range(ND)], dtype=F64, device=dev)
     E = (ps[:, 0] - ps[:, 1]) * ((pd * torch.arange(10, dtype=F64, device=dev)).sum(-1) @ w_pl)   # (T,) expected value
     v_lat = pi @ E; v_ent = pi @ kt
@@ -392,10 +400,11 @@ def main():
     ap.add_argument('--mode', default='hard', choices=['hard', 'st', 'soft']); ap.add_argument('--res_lam', type=float, default=1.0)
     ap.add_argument('--soft_start', type=float, default=0.25, help='st / soft: the continuous path starts after this fraction of steps')
     ap.add_argument('--soft_gclip', type=float, default=1.0)
+    ap.add_argument('--soft_tau', type=float, default=0.5); ap.add_argument('--soft_topk', type=int, default=2)
     ap.add_argument('--gen_n', type=int, default=10 ** 9); ap.add_argument('--max_new', type=int, default=320)
     ap.add_argument('--save_host', type=int, default=0); ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
-    global GCLIP; GCLIP = a.soft_gclip
+    global GCLIP, TAU, TOPK; GCLIP, TAU, TOPK = a.soft_gclip, a.soft_tau, a.soft_topk
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
     tok = AutoTokenizer.from_pretrained(a.host)
