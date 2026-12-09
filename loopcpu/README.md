@@ -486,7 +486,7 @@ gap of step 3c), 90-99 on words for mul / sum / fib, and ahead on bound and reca
 **The read is the bottleneck, not the loop or the write.** Loaded-value accuracy at the TL pick (test, 1.7B):
 literal 100, words 95-99 (gcd words 31.5: two 2-digit numbers from one hidden state), wk 14.5-29, ref 5.5-82,
 comp 3-14.5; the CPU result is then exact. The host follows the write: when the loaded value is wrong, the answer
-equals the wrong P + c in 72-100% of those items for mul / sum / fib (gcd 29-59: small results like 4 or 6 compete with
+equals the wrong P + c in 72-100% of those items for mul / sum / fib and gcd words (gcd wk / ref / comp 29-72: small results like 4 or 6 compete with
 the host's prior). Probe value accuracy rises with R for bound operands (two-pass ref: R4 6.8 -> R24 38.9 on 1.7B),
 not for computed ones (comp <= 10 at every R): the frozen hosts do not form "15 - 3 = 12" as a linearly readable
 value before answering.
