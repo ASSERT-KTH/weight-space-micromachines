@@ -73,6 +73,9 @@ class CalcImplant:
                     b[nz] = b[q].clone()
             net._csr = {}
 
+    def state_tensors(self):
+        return [self.sym_h, self.S_h, self.key_h]
+
     def symbols(self, emb):
         return self.M.symbols(emb)
 

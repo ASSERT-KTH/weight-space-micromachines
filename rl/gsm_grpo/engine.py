@@ -239,7 +239,7 @@ class Engine:
     def _mut(self):
         m = [self.tokb, self.slot, self.glen, self.done, self.out_tok, self.out_lp, self.out_w]
         if self.rt is not None and self.imp_on: m += [self.out_sidx, self.prev_sidx, self.rt.rec_feat, self.rt.rec_has, self.rt.rec_dB, self.rt.rec_dA, self.rt.rec_sB, self.rt.rec_s0, self.out_rt, self.rt.fl_tail, self.rt.s_first, self.rt.s_gate, self.rt.s_cand, self.rt.s_fire, self.rt.s_pf, self.rt.frow_tail]
-        if self.imp is not None and self.imp_on: m += [self.imp.sym_h, self.imp.S_h, self.imp.key_h]
+        if self.imp is not None and self.imp_on: m += list(self.imp.state_tensors())
         return m   # KV cache rows written during warm-up are overwritten before use (slots >= current)
 
     def capture_all(self, max_rows):

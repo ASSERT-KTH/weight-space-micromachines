@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C, fastqwen as Q
 from engine import Engine
 from implant import CalcImplant
+from cpu_implant import CPUCalcImplant
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--arm', default='1', choices=['1', '2', '3', '3b', 'R', '4', '4c', '4cRL', '4s'])
@@ -32,6 +33,7 @@ ap.add_argument('--ckpt_every', type=int, default=100)
 ap.add_argument('--seed', type=int, default=0); ap.add_argument('--B_max', type=int, default=512)
 ap.add_argument('--S_max', type=int, default=544)
 ap.add_argument('--warmup', type=int, default=5); ap.add_argument('--fused', type=int, default=1)
+ap.add_argument('--implant', default='calc', choices=['calc', 'cpu'], help='calc: the paper\'s calc_s4 circuit; cpu: the universal CPU running progs/calc_s4.py')
 a = ap.parse_args()
 os.makedirs(a.run_dir, exist_ok=True)
 json.dump(vars(a), open(f'{a.run_dir}/config.json', 'w'), indent=1)
@@ -50,7 +52,8 @@ W_ref = Q.fuse({k: v.detach() for k, v in P32.items()}, torch.bfloat16) if a.kl 
 imp = None; rt = None
 if a.arm != '1':
     hf = AutoModelForCausalLM.from_pretrained('Qwen/Qwen3-0.6B-Base', dtype=torch.bfloat16).to(dev).eval()
-    imp = CalcImplant(hf, tok, a.B_max, fused=bool(a.fused), random=(a.rand if a.arm == 'R' else None))
+    Impl = CPUCalcImplant if a.implant == 'cpu' else CalcImplant
+    imp = Impl(hf, tok, a.B_max, fused=bool(a.fused), random=(a.rand if a.arm == 'R' else None))
     rt = None
     if a.arm in ('4', '4c', '4cRL', '4s'):             # + compiled mistake detector / rethink (gated hybrid, cap 300)
         from rethink_step import RethinkStep

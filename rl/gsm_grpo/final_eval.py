@@ -10,12 +10,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C, fastqwen as Q
 from engine import Engine
 from implant import CalcImplant
+from cpu_implant import CPUCalcImplant
 from transformers import AutoTokenizer, AutoModelForCausalLM
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--ckpt', required=True); ap.add_argument('--arm', default='2'); ap.add_argument('--out', required=True)
 ap.add_argument('--splits', default='test,hard'); ap.add_argument('--fused', type=int, default=1); ap.add_argument('--B_max', type=int, default=512)
 ap.add_argument('--link_layers', default='6,12,18,final'); ap.add_argument('--rand', default=None)
+ap.add_argument('--implant', default='calc', choices=['calc', 'cpu'])
 a = ap.parse_args()
 tok = AutoTokenizer.from_pretrained('Qwen/Qwen3-0.6B-Base')
 pre, shot_q = C.prefix_ids(tok)
@@ -28,7 +30,8 @@ W = Q.fuse(sd)
 imp = None; rt = None
 if a.arm != '1':
     hf = AutoModelForCausalLM.from_pretrained('Qwen/Qwen3-0.6B-Base', dtype=torch.bfloat16).cuda().eval()
-    imp = CalcImplant(hf, tok, a.B_max, fused=bool(a.fused), random=(a.rand if a.arm == 'R' else None))
+    Impl = CPUCalcImplant if a.implant == 'cpu' else CalcImplant
+    imp = Impl(hf, tok, a.B_max, fused=bool(a.fused), random=(a.rand if a.arm == 'R' else None))
     rt = None
     if a.arm == '4':
         from rethink_step import RethinkStep

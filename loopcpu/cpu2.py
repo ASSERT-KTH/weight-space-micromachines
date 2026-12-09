@@ -48,7 +48,7 @@ FIELDS = ["op", "d", "a", "b", "imm", "tgt"]
 class Spec2:
     IN, OUT = 1, 2             # driver: R1 = input word at entry, R2 = output word at HALT
 
-    def __init__(self, N=1024, NR=32, NM=512):
+    def __init__(self, N=2048, NR=64, NM=512):
         self.N, self.NR, self.NM = N, NR, NM
         self.PC, self.HALT, self.STEPS = 0, 1, 2
         self.R0 = 3
