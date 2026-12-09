@@ -230,7 +230,8 @@ def run(policy, mode, R, L, tau=0.0, ctrl=None, budget=None, sets=None):
                 if b in byrow:
                     _, _, f, x, y, Pv, st, tx_, ty_ = byrow[b]
                     yy = it["y"] if it["f"] in T4.TWO else 0
-                    rows.append(dict(fire=1, x_ok=int(x == it["x"] and y == yy), P_ok=int(Pv == it["P"]), timeout=int(Pv < 0), steps=st))
+                    rows.append(dict(fire=1, x_ok=int(x == it["x"] and y == yy), P_ok=int(Pv == it["P"]), timeout=int(Pv < 0), steps=st,
+                                     follow=int(Pv >= 0 and parse_int(outs[i + b]) == Pv + it["c"]), wrongP=int(Pv >= 0 and Pv != it["P"])))
                 else:
                     rows.append(dict(fire=0, abstain=int(b in ab)))
         dt = time.time() - tt
@@ -240,6 +241,9 @@ def run(policy, mode, R, L, tau=0.0, ctrl=None, budget=None, sets=None):
             "fire": len(fired) / len(rows), "abstain": sum(r.get("abstain", 0) for r in rows) / len(rows),
             "loaded_ok": sum(r["x_ok"] for r in fired) / len(rows), "P_ok": sum(r["P_ok"] for r in fired) / len(rows),
             "timeout": sum(r["timeout"] for r in fired) / len(rows),
+            "follow": sum(r["follow"] for r in fired) / max(1, len(fired)),                     # answer = loaded P + c
+            "n_wrongP": sum(r["wrongP"] for r in fired),
+            "follow_wrongP": sum(r["follow"] for r in fired if r["wrongP"]) / max(1, sum(r["wrongP"] for r in fired)),
             "steps": [min(st), statistics.median(st), max(st)] if st else None, **({"steps_all": st} if args.stage == "final" else {}),
             "s_per_item": dt / len(rows)})
     return out
