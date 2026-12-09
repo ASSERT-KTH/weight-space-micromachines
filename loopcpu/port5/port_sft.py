@@ -34,6 +34,7 @@ K, M, NOPS, NSRC = V.K, V.M, len(V.OPS), V.NSRC
 TYPES = ['NONE', 'COPY', 'LATENT', 'ENTITY']
 NI, ND = 9, 3                                                 # LATENT value head: integer / decimal digits
 F64 = torch.float64
+GCLIP = 1.0                                                   # --soft_gclip
 NF = 2 * 13 + 2                                               # smooth number features
 
 
@@ -316,7 +317,12 @@ def soft_reads(port, hR, cp, tabs, latent_only=False):
     dv = wc * v_copy + wl * v_lat + we * v_ent
     dp = we[:, None] * pi
     c = lambda x: x.double().cpu()
-    return c(P), c(QA), c(QB), c(dv), c(dp)
+    out = [c(x) for x in (P, QA, QB, dv, dp)]
+    for x in out:                                  # the continuous CPU's gradient into the reads: norm <= GCLIP per tensor
+        if x.requires_grad:
+            x.register_hook(lambda g: torch.nan_to_num(g, nan=0.0, posinf=0.0, neginf=0.0)
+                            * min(1.0, GCLIP / (float(torch.nan_to_num(g).norm()) + 1e-12)))
+    return out
 
 
 def soft_call(port, hR, cp, tabs, sst, trace, latent_only=False, cap=128):
@@ -384,9 +390,12 @@ def main():
     ap.add_argument('--lam', type=float, default=1.0); ap.add_argument('--latent_only', type=int, default=0)
     ap.add_argument('--resp', type=int, default=1)
     ap.add_argument('--mode', default='hard', choices=['hard', 'st', 'soft']); ap.add_argument('--res_lam', type=float, default=1.0)
+    ap.add_argument('--soft_start', type=float, default=0.25, help='st / soft: the continuous path starts after this fraction of steps')
+    ap.add_argument('--soft_gclip', type=float, default=1.0)
     ap.add_argument('--gen_n', type=int, default=10 ** 9); ap.add_argument('--max_new', type=int, default=320)
     ap.add_argument('--save_host', type=int, default=0); ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
+    global GCLIP; GCLIP = a.soft_gclip
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
     tok = AutoTokenizer.from_pretrained(a.host)
@@ -430,7 +439,7 @@ def main():
             lab = [-100 if t == END_ID else t for t in lab]
             lab = torch.tensor([lab]).cuda()
             lres = torch.zeros((), dtype=F64)
-            if a.mode != 'hard' and e['calls']:
+            if a.mode != 'hard' and e['calls'] and step > a.soft_start * a.steps:
                 hk.stop = True                                       # pass 1: reads (gold results written before)
                 try:
                     with torch.autocast('cuda', dtype=torch.bfloat16): model(ids)
