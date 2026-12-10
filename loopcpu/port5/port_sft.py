@@ -401,6 +401,7 @@ def main():
     ap.add_argument('--soft_start', type=float, default=0.25, help='st / soft: the continuous path starts after this fraction of steps')
     ap.add_argument('--soft_gclip', type=float, default=1.0)
     ap.add_argument('--soft_tau', type=float, default=0.5); ap.add_argument('--soft_topk', type=int, default=2)
+    ap.add_argument('--eval_only', default='', help='a run dir with host/ and port.pt: skip training, evaluate it')
     ap.add_argument('--gen_n', type=int, default=10 ** 9); ap.add_argument('--max_new', type=int, default=320)
     ap.add_argument('--save_host', type=int, default=0); ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
@@ -426,12 +427,14 @@ def main():
         e = encode(tok, it, a.resp)
         if e is not None: dev.append(e)
     print(f'train {len(ex)} (dropped {drop}) dev {len(dev)}', flush=True)
-    model = AutoModelForCausalLM.from_pretrained(a.host, dtype=torch.float32).cuda()
+    model = AutoModelForCausalLM.from_pretrained(os.path.join(a.eval_only, 'host') if a.eval_only else a.host,
+                                                 dtype=torch.float32).cuda()
     d = model.config.hidden_size
     port = Port(d).cuda()
     hk = Hooks(model, port, a.R, a.L)
     opt = torch.optim.AdamW([{'params': model.parameters(), 'lr': a.lr, 'base': a.lr},
                              {'params': port.parameters(), 'lr': a.port_lr, 'base': a.port_lr}], betas=(0.9, 0.95), weight_decay=0.0)
+    if a.eval_only: port.load_state_dict(torch.load(os.path.join(a.eval_only, 'port.pt'))); a.steps = 0
     rng = random.Random(a.seed); t0 = time.time(); nonfin = 0
     log = open(os.path.join(a.out, 'train.jsonl'), 'w')
     for step in range(1, a.steps + 1):
@@ -485,8 +488,8 @@ def main():
         if step % 10 == 0 or step == 1:
             print(f'step {step} lm {tl:.4f} heads {th:.4f} res {tr_:.4f} nonfinite {nonfin} ({time.time() - t0:.0f}s)', flush=True)
         log.write(json.dumps(dict(step=step, lm=tl, heads=th, res=tr_)) + '\n'); log.flush()
-    torch.save(port.state_dict(), os.path.join(a.out, 'port.pt'))
-    if a.save_host: model.to(torch.bfloat16).save_pretrained(os.path.join(a.out, 'host')); model.float()
+    if not a.eval_only: torch.save(port.state_dict(), os.path.join(a.out, 'port.pt'))
+    if a.save_host and not a.eval_only: model.to(torch.bfloat16).save_pretrained(os.path.join(a.out, 'host')); model.float()
     model.eval()
     res = evaluate(a, tok, model, port, hk, dev)
     json.dump(dict(vars(a), **res), open(os.path.join(a.out, 'eval.json'), 'w'), indent=1)
