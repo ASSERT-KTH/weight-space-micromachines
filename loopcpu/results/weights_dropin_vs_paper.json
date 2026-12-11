@@ -1,0 +1,90 @@
+{
+ "tools": [
+  {
+   "tool": "calc_s4",
+   "reader": 26650,
+   "D": 13312,
+   "paper_compute": 2355685,
+   "code_map": 25,
+   "program_instr": 1068
+  },
+  {
+   "tool": "track_gen",
+   "reader": 24600,
+   "D": 12288,
+   "paper_compute": 2140851,
+   "code_map": 24,
+   "program_instr": 361
+  },
+  {
+   "tool": "order_gen",
+   "reader": 31775,
+   "D": 9216,
+   "paper_compute": 3475705,
+   "code_map": 31,
+   "program_instr": 804
+  },
+  {
+   "tool": "interval_gen",
+   "reader": 21525,
+   "D": 18432,
+   "paper_compute": 1151081,
+   "code_map": 21,
+   "program_instr": 636
+  },
+  {
+   "tool": "turtle_gen",
+   "reader": 23575,
+   "D": 23552,
+   "paper_compute": 2087468,
+   "code_map": 23,
+   "program_instr": 326
+  },
+  {
+   "tool": "truth_gen",
+   "reader": 20500,
+   "D": 17408,
+   "paper_compute": 575958,
+   "code_map": 20,
+   "program_instr": 494
+  },
+  {
+   "tool": "expr_gen",
+   "reader": 314676,
+   "D": 13312,
+   "paper_compute": 459758,
+   "code_map": 308,
+   "program_instr": 666
+  },
+  {
+   "tool": "calc_gen",
+   "reader": 26650,
+   "D": 14336,
+   "paper_compute": 2532158,
+   "code_map": 25,
+   "program_instr": 1147
+  },
+  {
+   "tool": "bool_gen",
+   "reader": 153751,
+   "D": 3072,
+   "paper_compute": 134900,
+   "code_map": 151,
+   "program_instr": 296
+  }
+ ],
+ "cpu": {
+  "units": 26877,
+  "layers": 15,
+  "nonzeros": 75992
+ },
+ "shared_readers_and_D": 768630,
+ "paper_total": 15682194,
+ "cpu_total": 845250,
+ "ratio": 18.55332031943212,
+ "compute_only": {
+  "paper": 14913564,
+  "cpu": 75992
+ },
+ "program_words": 34788
+}
